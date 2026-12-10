@@ -14,6 +14,8 @@ import math
 import operator
 import os
 import platform
+import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -26,11 +28,241 @@ from typing import Any
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 NOTES_FILE = DATA_DIR / "notes.json"
+AUDIT_LOG_FILE = DATA_DIR / "shell_audit.log"
 
 _LOCK = threading.Lock()
 _TIMERS: list[dict[str, Any]] = []
 _FIRED_ALERTS: list[dict[str, Any]] = []
 _TIMER_SEQ = 0
+_PENDING_CMDS: list[dict[str, Any]] = []
+_SHELL_HISTORY: list[dict[str, Any]] = []
+_CMD_SEQ = 0
+
+# --- Seguridad Terminal Local de MyKOS-Bla (3 niveles: Verde / Ámbar / Rojo) ---
+_RED_PATTERNS = [
+    re.compile(r"(?:^|[;&|\s])(sudo|su|pkexec|doas)(?:\s|$)", re.I),
+    re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\brm\s+-rf\b|\brm\s+-fr\b", re.I),
+    re.compile(r"\b(mkfs(?:\.\w+)?|dd|shred|wipefs|fdisk|parted|sfdisk)\b", re.I),
+    re.compile(r"\b(shutdown|reboot|poweroff|halt)\b|systemctl\s+(poweroff|reboot|halt)", re.I),
+    re.compile(r"\b(chmod|chown)\s+-[a-z]*R", re.I),
+    re.compile(r":\(\)\s*\{|>\s*/dev/(sd|nvme|hd)", re.I),
+    re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash|zsh|python)", re.I),
+    re.compile(r"(/\.ssh\b|/etc/shadow\b|/etc/sudoers\b|id_rsa|id_ed25519|\b\.env\b)", re.I),
+]
+
+_SHELL_META_RE = re.compile(r"[;&|`$><\n\r]")
+
+_GREEN_BINARIES = {
+    "nvidia-smi", "ps", "free", "df", "uptime", "uname", "ls", "pwd", "whoami",
+    "hostname", "date", "cal", "sensors", "lscpu", "lsblk", "lsusb", "lspci",
+    "ss", "ip", "du", "wc", "head", "tail", "find", "grep", "rg", "which",
+    "whereis", "file", "stat", "cat", "top", "nproc",
+}
+_GREEN_GIT_SUBS = {"status", "log", "branch", "diff", "remote", "show", "rev-parse"}
+_GREEN_SYSTEMCTL_SUBS = {"status", "is-active", "list-units", "list-timers"}
+_GREEN_PACTL_SUBS = {"get-sink-volume", "get-sink-mute", "get-default-sink", "list", "info"}
+_GREEN_WPCTL_SUBS = {"get-volume", "status"}
+
+
+def _audit_shell(level: str, command: str, status: str, exit_code: int | None = None, output: str = "") -> dict[str, Any]:
+    entry = {
+        "ts": dt.datetime.now().strftime("%H:%M:%S"),
+        "level": level,
+        "command": command,
+        "status": status,
+        "exit_code": exit_code,
+        "output": output[:1200],
+    }
+    with _LOCK:
+        _SHELL_HISTORY.append(entry)
+        if len(_SHELL_HISTORY) > 20:
+            del _SHELL_HISTORY[:-20]
+    try:
+        with AUDIT_LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({**entry, "date": dt.datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    return entry
+
+
+def classify_shell_command(command: str) -> tuple[str, str]:
+    """Clasifica un comando Linux en 'red' (bloqueado), 'green' (solo lectura auto) o 'amber' (confirmación 1-clic)."""
+    cmd = command.strip()
+    if not cmd:
+        return "red", "Comando vacío."
+    for pat in _RED_PATTERNS:
+        if pat.search(cmd):
+            return "red", "Comando bloqueado por política Nivel Rojo (destructivo, root o credenciales)."
+
+    # Si tiene pipes o encadenamientos, pasa a Nivel Ámbar para revisión humana 1-clic
+    if _SHELL_META_RE.search(cmd):
+        return "amber", "Contiene encadenamiento o redirección; requiere confirmación 1-clic."
+
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return "amber", "Sintaxis compleja; requiere confirmación 1-clic."
+    if not tokens:
+        return "red", "Comando vacío."
+
+    prog = Path(tokens[0]).name
+    sub = tokens[1] if len(tokens) > 1 else ""
+
+    if prog in _GREEN_BINARIES:
+        # Evitar modificaciones en find (-delete / -exec) o top interactivo
+        if prog == "find" and any(t in ("-delete", "-exec", "-execdir") for t in tokens):
+            return "amber", "find con modificación requiere confirmación 1-clic."
+        if prog == "top" and "-b" not in tokens:
+            return "amber", "top interactivo requiere confirmación."
+        return "green", "Solo lectura (Nivel Verde)."
+
+    if prog == "ping" and ("-c" in tokens):
+        return "green", "Ping acotado de solo lectura (Nivel Verde)."
+    if prog == "git" and sub in _GREEN_GIT_SUBS:
+        return "green", "Git solo lectura (Nivel Verde)."
+    if prog == "systemctl" and (sub in _GREEN_SYSTEMCTL_SUBS or (sub == "--user" and len(tokens) > 2 and tokens[2] in _GREEN_SYSTEMCTL_SUBS)):
+        return "green", "Systemctl consulta (Nivel Verde)."
+    if prog == "pactl" and sub in _GREEN_PACTL_SUBS:
+        return "green", "Consulta de audio (Nivel Verde)."
+    if prog == "wpctl" and sub in _GREEN_WPCTL_SUBS:
+        return "green", "Consulta de audio (Nivel Verde)."
+
+    return "amber", "Acción de sistema (Nivel Ámbar · requiere confirmación 1-clic)."
+
+
+def _run_command_exec(command: str, level: str, use_shell: bool = False) -> dict[str, Any]:
+    env = os.environ.copy()
+    env.setdefault("DISPLAY", ":1")
+    try:
+        if use_shell:
+            res = subprocess.run(
+                ["bash", "-lc", command],
+                cwd=str(Path.home()),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        else:
+            tokens = shlex.split(command)
+            res = subprocess.run(
+                tokens,
+                cwd=str(Path.home()),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        combined = ((res.stdout or "") + ("\n" + res.stderr if res.stderr else "")).strip()
+        if not combined:
+            combined = "(sin salida)"
+        if len(combined) > 1800:
+            combined = combined[:1800] + "\n...[recortado]"
+        _audit_shell(level, command, "ok" if res.returncode == 0 else "error", res.returncode, combined)
+        return {
+            "ok": res.returncode == 0,
+            "level": level,
+            "command": command,
+            "exit_code": res.returncode,
+            "output": combined,
+        }
+    except subprocess.TimeoutExpired:
+        _audit_shell(level, command, "timeout", -1, "Tiempo agotado (15 s)")
+        return {"ok": False, "level": level, "command": command, "error": "Tiempo agotado (15 s)"}
+    except Exception as exc:
+        _audit_shell(level, command, "error", -1, str(exc))
+        return {"ok": False, "level": level, "command": command, "error": str(exc)}
+
+
+def list_pending_commands() -> list[dict[str, Any]]:
+    with _LOCK:
+        return list(_PENDING_CMDS)
+
+
+def get_shell_history() -> list[dict[str, Any]]:
+    with _LOCK:
+        return list(_SHELL_HISTORY)
+
+
+def approve_pending_command(cmd_id: int) -> dict[str, Any]:
+    target = None
+    with _LOCK:
+        for i, item in enumerate(_PENDING_CMDS):
+            if item["id"] == cmd_id:
+                target = _PENDING_CMDS.pop(i)
+                break
+    if not target:
+        return {"ok": False, "error": "Comando no encontrado o ya resuelto."}
+    # Re-validar por seguridad que nunca sea rojo
+    level, reason = classify_shell_command(target["command"])
+    if level == "red":
+        _audit_shell("red", target["command"], "blocked", -1, reason)
+        return {"ok": False, "error": reason}
+    # Para xdg-open / apps gráficas, lanzamos desacoplado si es apertura de ventana/URL
+    cmd_str = target["command"].strip()
+    if cmd_str.startswith("xdg-open "):
+        env = os.environ.copy()
+        env.setdefault("DISPLAY", ":1")
+        subprocess.Popen(["bash", "-lc", cmd_str], cwd=str(Path.home()), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _audit_shell("amber", cmd_str, "ok", 0, "Lanzado en segundo plano.")
+        return {"ok": True, "level": "amber", "command": cmd_str, "exit_code": 0, "output": "Acción lanzada correctamente."}
+    return _run_command_exec(cmd_str, "amber", use_shell=True)
+
+
+def reject_pending_command(cmd_id: int) -> bool:
+    with _LOCK:
+        for i, item in enumerate(_PENDING_CMDS):
+            if item["id"] == cmd_id:
+                removed = _PENDING_CMDS.pop(i)
+                break
+        else:
+            return False
+    _audit_shell("amber", removed["command"], "rejected", None, "Cancelado por el usuario.")
+    return True
+
+
+def get_gpu_and_top_processes() -> dict[str, Any]:
+    """Lee procesos reales en GPU (compute + gráficos) y top 5 procesos en RAM/CPU."""
+    gpu_procs: list[dict[str, Any]] = []
+    try:
+        out = subprocess.check_output(["nvidia-smi"], text=True, timeout=3)
+        in_procs = False
+        for ln in out.splitlines():
+            if "Processes:" in ln:
+                in_procs = True
+                continue
+            if in_procs and "MiB" in ln and "|" in ln:
+                parts = ln.strip("| ").split()
+                if len(parts) >= 6:
+                    gpu_procs.append({
+                        "pid": parts[3],
+                        "type": parts[4],
+                        "name": Path(parts[5]).name,
+                        "vram": parts[-1],
+                    })
+    except Exception:
+        pass
+
+    top_ram: list[dict[str, Any]] = []
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid,comm,%cpu,%mem,rss", "--sort=-rss"],
+            text=True,
+            timeout=3,
+        )
+        for ln in out.splitlines()[1:6]:
+            parts = ln.split()
+            if len(parts) >= 5:
+                top_ram.append({
+                    "pid": parts[0],
+                    "name": parts[1],
+                    "cpu_pct": parts[2],
+                    "ram_mb": round(int(parts[4]) / 1024),
+                })
+    except Exception:
+        pass
+    _audit_shell("green", "nvidia-smi + ps top-ram", "ok", 0, f"{len(gpu_procs)} procs GPU · {len(top_ram)} top RAM")
+    return {"gpu_processes": gpu_procs, "top_ram_processes": top_ram}
 
 DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 MESES_ES = [
@@ -273,6 +505,34 @@ OPENAI_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "procesos_sistema",
+            "description": "Lista qué procesos exactos están ocupando memoria VRAM en la RTX 5060 y el top 5 de procesos con más consumo de RAM/CPU.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ejecutar_terminal",
+            "description": (
+                "Ejecuta un comando Linux de forma segura con 3 niveles: "
+                "Nivel Verde (solo lectura: ls, ps, df, free, ss, sensors, git status, find, cat, pactl get-sink-volume) se ejecuta al instante; "
+                "Nivel Ámbar (cambiar volumen con pactl, abrir carpetas/apps con xdg-open, crear carpetas, lanzar grabadora NVENC) queda pendiente de aprobación 1-clic en pantalla; "
+                "Nivel Rojo (sudo, rm -rf, dd, shutdown, ~/.ssh) se bloquea siempre."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "comando": {"type": "string", "description": "Comando exacto de Linux a ejecutar, p. ej. 'df -h /home' o 'pactl set-sink-volume @DEFAULT_SINK@ 60%'."},
+                    "motivo": {"type": "string", "description": "Explicación corta en español de qué hace el comando."},
+                },
+                "required": ["comando"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "consultar_clima",
             "description": "Consulta el tiempo actual en una ciudad usando wttr.in (solo si el usuario pregunta explícitamente por el clima).",
             "parameters": {
@@ -284,11 +544,137 @@ OPENAI_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "guardar_recuerdo",
+            "description": "Guarda un hecho importante, preferencia del usuario o dato en el mini-cerebro Obsidian (data/memoria/*.md) para recordarlo en futuras conversaciones.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "titulo": {"type": "string", "description": "Título breve o 'perfil' si es un dato personal/preferencia fija del usuario."},
+                    "contenido": {"type": "string", "description": "Texto claro a recordar."},
+                    "etiquetas": {"type": "string", "description": "Etiquetas opcionales separadas por comas, ej. 'preferencias, proyecto'."},
+                },
+                "required": ["titulo", "contenido"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "buscar_recuerdos",
+            "description": "Busca en el mini-cerebro Obsidian (data/memoria/*.md) recuerdos, preferencias o conversaciones pasadas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "consulta": {"type": "string", "description": "Palabra clave o tema a buscar en la memoria."},
+                },
+                "required": ["consulta"],
+            },
+        },
+    },
 ]
+
+MEMORIA_DIR = Path(__file__).resolve().parent / "data" / "memoria"
+DIARIO_DIR = MEMORIA_DIR / "diario"
+
+
+def _ensure_memory_vault() -> None:
+    MEMORIA_DIR.mkdir(parents=True, exist_ok=True)
+    DIARIO_DIR.mkdir(parents=True, exist_ok=True)
+    perfil = MEMORIA_DIR / "perfil.md"
+    if not perfil.exists():
+        perfil.write_text("# Perfil y Preferencias\n\n- Asistente: [[MyKOS-Bla]] (100% local)\n", encoding="utf-8")
+
+
+def save_memory_note(titulo: str, contenido: str, etiquetas: str = "") -> dict[str, Any]:
+    _ensure_memory_vault()
+    now = dt.datetime.now()
+    ts = now.strftime("%Y-%m-%d %H:%M")
+    tags = " ".join(f"#{t.strip().lstrip('#').replace(' ', '_')}" for t in etiquetas.split(",") if t.strip())
+    is_profile = titulo.strip().lower() in ("perfil", "usuario", "preferencia", "preferencias")
+    if is_profile:
+        target = MEMORIA_DIR / "perfil.md"
+        line = f"- [{ts}] {contenido.strip()}" + (f" {tags}" if tags else "") + "\n"
+        with _LOCK:
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(line)
+        return {"ok": True, "archivo": "perfil.md", "guardado": contenido.strip()}
+
+    slug = re.sub(r"[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ _-]+", "", titulo).strip()[:50] or now.strftime("%Y-%m-%d")
+    target = MEMORIA_DIR / f"{slug}.md"
+    entry = f"\n## {ts} · {titulo.strip()}\n{contenido.strip()}\n" + (f"\n{tags}\n" if tags else "")
+    with _LOCK:
+        if not target.exists():
+            target.write_text(f"# {titulo.strip()}\n\nVinculado a [[perfil]]\n{entry}", encoding="utf-8")
+        else:
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(entry)
+    return {"ok": True, "archivo": target.name, "guardado": contenido.strip()}
+
+
+def append_conversation_turn(user_text: str, reply_text: str) -> None:
+    try:
+        _ensure_memory_vault()
+        now = dt.datetime.now()
+        day_file = DIARIO_DIR / f"{now.strftime('%Y-%m-%d')}.md"
+        ts = now.strftime("%H:%M")
+        u_clean = " ".join((user_text or "").split())[:220]
+        r_clean = " ".join((reply_text or "").split())[:260]
+        if not u_clean and not r_clean:
+            return
+        with _LOCK:
+            if not day_file.exists():
+                day_file.write_text(f"# Conversaciones {now.strftime('%Y-%m-%d')}\n\n[[perfil]]\n\n", encoding="utf-8")
+            with open(day_file, "a", encoding="utf-8") as f:
+                f.write(f"- **{ts}** · Usuario: {u_clean} | MyKOS-Bla: {r_clean}\n")
+    except Exception:
+        pass
+
+
+def search_memory_notes(consulta: str, max_hits: int = 6) -> dict[str, Any]:
+    _ensure_memory_vault()
+    terms = [t.lower() for t in re.findall(r"[a-zA-Z0-9áéíóúñÁÉÍÓÚÑ]{2,}", consulta or "")]
+    hits: list[dict[str, Any]] = []
+    files = sorted(MEMORIA_DIR.rglob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for fp in files:
+        try:
+            text = fp.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        rel = str(fp.relative_to(MEMORIA_DIR))
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            low = s.lower()
+            if not terms or any(t in low for t in terms):
+                hits.append({"nota": rel, "texto": s[:240]})
+                if len(hits) >= max_hits:
+                    return {"ok": True, "consulta": consulta, "resultados": hits}
+    return {"ok": True, "consulta": consulta, "resultados": hits}
+
+
+def build_memory_context(max_chars: int = 1400) -> str:
+    _ensure_memory_vault()
+    chunks: list[str] = []
+    perfil = MEMORIA_DIR / "perfil.md"
+    if perfil.exists():
+        ptxt = perfil.read_text(encoding="utf-8", errors="ignore").strip()
+        if ptxt:
+            chunks.append(ptxt[:650])
+    recent_days = sorted(DIARIO_DIR.glob("*.md"), reverse=True)[:2]
+    for df in recent_days:
+        lines = [ln.strip() for ln in df.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip().startswith("- ")]
+        if lines:
+            chunks.append(f"Recientes ({df.stem}):\n" + "\n".join(lines[-4:]))
+    joined = "\n\n".join(chunks).strip()
+    return joined[:max_chars]
 
 
 def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    global _TIMER_SEQ
+    global _TIMER_SEQ, _CMD_SEQ
     try:
         if name == "obtener_hora_fecha":
             now = dt.datetime.now()
@@ -340,6 +726,18 @@ def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "leer_notas":
             return {"notas": get_notes()}
 
+        if name == "guardar_recuerdo":
+            titulo = str(args.get("titulo") or "recuerdo").strip()
+            contenido = str(args.get("contenido") or "").strip()
+            etiquetas = str(args.get("etiquetas") or "").strip()
+            if not contenido:
+                return {"ok": False, "error": "Contenido vacío"}
+            return save_memory_note(titulo, contenido, etiquetas)
+
+        if name == "buscar_recuerdos":
+            consulta = str(args.get("consulta") or "").strip()
+            return search_memory_notes(consulta)
+
         if name == "calcular":
             expr = str(args.get("expresion") or "").replace(",", ".").strip()
             tree = ast.parse(expr, mode="eval")
@@ -349,6 +747,37 @@ def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             elif isinstance(val, float):
                 val = round(val, 4)
             return {"expresion": expr, "resultado": val}
+
+        if name == "procesos_sistema":
+            return get_gpu_and_top_processes()
+
+        if name == "ejecutar_terminal":
+            cmd = str(args.get("comando") or "").strip()
+            motivo = str(args.get("motivo") or "Comando del sistema").strip()[:120]
+            level, reason = classify_shell_command(cmd)
+            if level == "red":
+                _audit_shell("red", cmd, "blocked", -1, reason)
+                return {"ok": False, "level": "red", "blocked": True, "error": reason}
+            if level == "green":
+                return _run_command_exec(cmd, "green", use_shell=False)
+            with _LOCK:
+                _CMD_SEQ += 1
+                item = {
+                    "id": _CMD_SEQ,
+                    "command": cmd,
+                    "reason": motivo,
+                    "level": "amber",
+                    "created": dt.datetime.now().strftime("%H:%M:%S"),
+                }
+                _PENDING_CMDS.append(item)
+            return {
+                "ok": True,
+                "pending_approval": True,
+                "level": "amber",
+                "id": item["id"],
+                "command": cmd,
+                "mensaje": "Comando de Nivel Ámbar enviado a pantalla para confirmación 1-clic del usuario.",
+            }
 
         if name == "consultar_clima":
             ciudad = str(args.get("ciudad") or "Madrid").strip()

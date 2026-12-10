@@ -34,10 +34,11 @@ MODEL_PRESETS = {
         "name": "Qwen 4 35B-A3B (Q4_K_M · MoE 3B activos)",
         "hint": "Ideal para 8 GB VRAM + 32/64 GB RAM (usa --cpu-moe -> ~2,9 GiB VRAM · ~44 tok/s)",
         "local_candidates": [
+            Path.home() / ".cache" / "huggingface" / "hub" / "models--ggml-org--Qwen4-35B-A3B-GGUF" / "snapshots" / "d41263c4956a3c8eaec6b6f3b7139b0f82fb7f2e" / "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
             Path.home() / "models" / "qwen4-35b-a3b-q4_K_M.gguf",
             MODELS_DIR / "qwen4-35b-a3b-q4_K_M.gguf",
         ],
-        "extra_args": ["--cpu-moe", "--ctx-size", "16384", "--reasoning-budget", "0"],
+        "extra_args": ["--cpu-moe", "--ctx-size", "8192", "-fa", "on", "-ctk", "q4_0", "-ctv", "q4_0", "-b", "1024", "-ub", "256", "--reasoning-budget", "0"],
     },
     "qwen3-4b-compact": {
         "name": "Modelo compacto 4B GGUF (para 8 GB VRAM + 16 GB RAM)",
@@ -287,7 +288,7 @@ def resolve_llm_model(explicit_path: Optional[str] = None) -> tuple[Path, list[s
         p = Path(explicit_path).expanduser().resolve()
         if not p.exists():
             raise FileNotFoundError(f"No existe el modelo GGUF: {p}")
-        extra = ["--cpu-moe", "--ctx-size", "16384", "--reasoning-budget", "0"] if "qwen4" in p.name.lower() or "35b" in p.name.lower() else ["-ngl", "99", "--ctx-size", "8192"]
+        extra = ["--cpu-moe", "--ctx-size", "8192", "-fa", "on", "-ctk", "q4_0", "-ctv", "q4_0", "-b", "1024", "-ub", "256", "--reasoning-budget", "0"] if "qwen4" in p.name.lower() or "35b" in p.name.lower() else ["-ngl", "99", "--ctx-size", "8192"]
         return p, extra
 
     # Buscar Qwen 4 35B-A3B local primero

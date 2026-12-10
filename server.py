@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,12 +33,35 @@ ROOT = Path(__file__).resolve().parent
 WEB_DIR = ROOT / "web"
 
 SYSTEM_PROMPT = (
-    "Eres MyKOS-Bla, un asistente de voz tipo Alexa 100% local que corre en el ordenador del usuario. "
+    "Eres MyKOS-Bla, un asistente de voz 100% local con control seguro del sistema que corre en el ordenador Linux del usuario. "
     "Responde SIEMPRE en español natural, directo, cercano y conciso (máximo 2 o 3 frases cortas, pensado para escucharse en voz alta). "
     "NUNCA uses markdown, asteriscos, viñetas, emojis ni bloques de código en tus respuestas. "
-    "Cuando el usuario pregunte la hora, el estado del PC o la gráfica, pida un temporizador, una nota, un cálculo o el clima, "
-    "usa SIEMPRE la herramienta correspondiente y resume el resultado con palabras claras."
+    "Cuando el usuario pregunte la hora, el estado del PC o la gráfica, qué procesos ocupan VRAM o RAM, pida un temporizador, una nota, un cálculo, el clima "
+    "o una acción/consulta en la terminal Linux (listar archivos, espacio en disco, puertos, volumen con pactl, abrir carpetas con xdg-open), "
+    "usa SIEMPRE la herramienta correspondiente y resume el resultado con palabras claras. "
+    "También tienes un mini-cerebro Obsidian en data/memoria/ (herramientas guardar_recuerdo y buscar_recuerdos) para recordar preferencias y conversaciones pasadas entre sesiones. "
+    "Si ejecutar_terminal devuelve pending_approval=true (Nivel Ámbar), avisa al usuario que tiene el botón Ejecutar en pantalla para confirmarlo. "
+    "Si devuelve blocked=true (Nivel Rojo), explica brevemente que está bloqueado por seguridad. "
+    "REGLA CRÍTICA: Jamás digas que has puesto un temporizador, guardado una nota ni ejecutado un comando si no has invocado primero "
+    "la herramienta real correspondiente en este mismo turno."
 )
+
+_FORCE_TOOL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(temporizador|alarma|cuenta\s+atr[aá]s|av[ií]same\s+en|pon(?:me)?\s+\d+\s*(?:min|seg))", re.I), "crear_temporizador"),
+    (re.compile(r"\b(guarda(?:r|me)?\s+(?:una\s+)?nota|anota(?:me)?|apunta(?:me)?|agrega(?:r)?\s+(?:una\s+)?nota|recu[eé]rdame\s+que)", re.I), "agregar_nota"),
+    (re.compile(r"\b(lee(?:me)?\s+(?:las|mis)\s+notas|qu[eé]\s+notas\s+tengo|mis\s+notas)", re.I), "leer_notas"),
+    (re.compile(r"\b(qu[eé]\s+temporizadores|cu[aá]nto\s+(?:le\s+)?queda\s+al\s+temporizador)", re.I), "listar_temporizadores"),
+    (re.compile(r"\b(qu[eé]\s+procesos?|procesos?\s+(?:de\s+)?(?:gpu|vram|ram|memoria)|qu[eé]\s+est[aá]\s+(?:ocupando|chupando|consumiendo)\s+(?:la\s+)?(?:vram|gpu|memoria))", re.I), "procesos_sistema"),
+    (re.compile(r"\b(guarda\s+(?:esto\s+)?en\s+(?:tu\s+)?memoria|recuerda\s+siempre\s+que|apunta\s+en\s+tu\s+cerebro)", re.I), "guardar_recuerdo"),
+    (re.compile(r"\b(qu[eé]\s+recuerdas\s+de|busca\s+en\s+tu\s+memoria|qu[eé]\s+hablamos\s+(?:ayer|antes))", re.I), "buscar_recuerdos"),
+]
+
+
+def _expected_tool_for_text(user_text: str) -> Optional[str]:
+    for pat, tool_name in _FORCE_TOOL_PATTERNS:
+        if pat.search(user_text):
+            return tool_name
+    return None
 
 
 def _clean_for_speech(text: str) -> str:
@@ -80,20 +104,46 @@ def _post_multipart_wav(url: str, wav_bytes: bytes, language: str = "es", timeou
 class EngineSupervisor:
     """Arranca y vigila los dos motores C++ locales integrados: speech.cpp y llama.cpp."""
 
-    def __init__(self, cfg: dict, speech_port: int = 8796, llama_port: int = 8797, speech_device: str = "auto"):
+    def __init__(self, cfg: dict, speech_port: int = 8796, llama_port: int = 8797, speech_device: str = "auto", phonon_port: int = 8798):
         self.cfg = cfg
         self.speech_port = speech_port
         self.llama_port = llama_port
+        self.phonon_port = phonon_port
         self.speech_device = speech_device
         self.speech_url = f"http://127.0.0.1:{speech_port}"
         self.llama_url = f"http://127.0.0.1:{llama_port}"
+        self.phonon_url = f"http://127.0.0.1:{phonon_port}"
         self.speech_proc: Optional[subprocess.Popen] = None
         self.llama_proc: Optional[subprocess.Popen] = None
+        self.phonon_proc: Optional[subprocess.Popen] = None
+        self.phonon_ready: bool = False
+        self.voices_catalog: list[dict[str, str]] = [
+            {"id": "ryan", "label": "Ryan · Qwen3 (M)", "group": "Qwen3-TTS"},
+            {"id": "aiden", "label": "Aiden · Qwen3 (M)", "group": "Qwen3-TTS"},
+            {"id": "serena", "label": "Serena · Qwen3 (F)", "group": "Qwen3-TTS"},
+            {"id": "vivian", "label": "Vivian · Qwen3 (F)", "group": "Qwen3-TTS"},
+        ]
         self.model_name = Path(cfg["gguf_path"]).name
-        self.history: list[dict[str, Any]] = []
+        self.history: list[list[dict[str, Any]]] = []
         self.hist_lock = threading.Lock()
         self.logs_dir = ROOT / "data"
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+
+    def _find_phonon_python(self) -> Optional[Path]:
+        cands = [
+            Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python",
+            Path(sys.executable),
+        ]
+        for py in cands:
+            if not py.exists():
+                continue
+            try:
+                r = subprocess.run([str(py), "-c", "import ptts"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                if r.returncode == 0:
+                    return py
+            except Exception:
+                pass
+        return None
 
     def _wait_health(self, url: str, name: str, timeout_s: int = 120) -> None:
         t0 = time.time()
@@ -109,22 +159,7 @@ class EngineSupervisor:
         raise RuntimeError(f"Tiempo agotado esperando a {name} en {url}")
 
     def start(self) -> None:
-        # 1) Arrancar speech.cpp (Qwen3-ASR-0.6B + Qwen3-TTS-0.6B + Silero-VAD)
-        speech_cmd = [
-            self.cfg["speech_bin"], "serve",
-            "qwen3-asr-0.6b", "qwen3-tts-0.6b", "silero-vad",
-            "--device", self.speech_device,
-            "--host", "127.0.0.1",
-            "--port", str(self.speech_port),
-            "--language", "es",
-            "--cors-origin", "*",
-        ]
-        print(f"🔊 Arrancando speech.cpp ({self.speech_device}) en :{self.speech_port}...", flush=True)
-        speech_log = open(self.logs_dir / "speech.log", "wb")
-        self.speech_proc = subprocess.Popen(speech_cmd, stdout=speech_log, stderr=subprocess.STDOUT)
-        self._wait_health(f"{self.speech_url}/health", "speech.cpp", timeout_s=90)
-
-        # 2) Arrancar llama-server (llama.cpp con Qwen 4 / GGUF)
+        # 1) Arrancar llama-server PRIMERO (necesita bloque CUDA contiguo de ~2,6 GiB sin fragmentación)
         llama_cmd = [
             self.cfg["llama_bin"],
             "-m", self.cfg["gguf_path"],
@@ -140,8 +175,73 @@ class EngineSupervisor:
         self.llama_proc = subprocess.Popen(llama_cmd, env=env, stdout=llama_log, stderr=subprocess.STDOUT)
         self._wait_health(f"{self.llama_url}/health", f"llama.cpp ({self.model_name})", timeout_s=150)
 
+        # 1b) Arrancar Phonon-40M-ES en CPU (0 MiB VRAM, 25 voces nativas en español) si está disponible
+        phonon_py = self._find_phonon_python()
+        phonon_script = ROOT / "phonon_worker.py"
+        if phonon_py and phonon_script.exists():
+            print(f"🎙️ Arrancando Phonon-40M-ES (CPU · 0 VRAM · 25 voces ES) en :{self.phonon_port}...", flush=True)
+            phonon_log = open(self.logs_dir / "phonon.log", "wb")
+            self.phonon_proc = subprocess.Popen(
+                [str(phonon_py), str(phonon_script), "--host", "127.0.0.1", "--port", str(self.phonon_port)],
+                stdout=phonon_log, stderr=subprocess.STDOUT,
+            )
+            try:
+                self._wait_health(f"{self.phonon_url}/health", "Phonon-40M-ES (CPU)", timeout_s=45)
+                self.phonon_ready = True
+                vresp = _http_json(f"{self.phonon_url}/voices", timeout=5)
+                if vresp.get("voices"):
+                    self.voices_catalog = vresp["voices"]
+            except Exception as exc:
+                print(f"   ⚠️ Phonon-40M-ES no arrancó ({exc}); usando Qwen3-TTS en speech.cpp", flush=True)
+
+        # 2) Arrancar speech.cpp (si Phonon lleva el TTS en CPU, ahorramos 1,21 GiB VRAM cargando solo ASR + VAD)
+        speech_models = ["qwen3-asr-0.6b", "silero-vad"] if self.phonon_ready else ["qwen3-asr-0.6b", "qwen3-tts-0.6b", "silero-vad"]
+        candidates = [self.speech_device]
+        if self.speech_device == "Vulkan0":
+            candidates.extend(["Vulkan1", "cpu"])
+        elif self.speech_device == "auto":
+            candidates.extend(["Vulkan1", "cpu"])
+
+        last_err: Optional[Exception] = None
+        for dev in candidates:
+            speech_cmd = [
+                self.cfg["speech_bin"], "serve",
+                *speech_models,
+                "--device", dev,
+                "--host", "127.0.0.1",
+                "--port", str(self.speech_port),
+                "--language", "es",
+                "--cors-origin", "*",
+            ]
+            print(f"🔊 Arrancando speech.cpp ({dev}) en :{self.speech_port}...", flush=True)
+            speech_log = open(self.logs_dir / "speech.log", "wb")
+            self.speech_proc = subprocess.Popen(speech_cmd, stdout=speech_log, stderr=subprocess.STDOUT)
+            t0 = time.time()
+            ready = False
+            while time.time() - t0 < 45:
+                if self.speech_proc.poll() is not None:
+                    break
+                try:
+                    with urllib.request.urlopen(f"{self.speech_url}/health", timeout=1.5) as r:
+                        if r.status == 200:
+                            print(f"   ✅ speech.cpp ({dev}) listo en {time.time() - t0:.1f} s ({self.speech_url}/health)", flush=True)
+                            self.speech_device = dev
+                            ready = True
+                            break
+                except Exception:
+                    pass
+                time.sleep(0.4)
+            if ready:
+                break
+            if self.speech_proc.poll() is None:
+                self.speech_proc.terminate()
+            print(f"   ⚠️ speech.cpp falló en {dev} (posible falta de VRAM), probando siguiente dispositivo...", flush=True)
+            last_err = RuntimeError(f"speech.cpp falló en {dev}")
+        else:
+            raise last_err or RuntimeError("No se pudo arrancar speech.cpp")
+
     def stop(self) -> None:
-        for name, proc in (("speech.cpp", self.speech_proc), ("llama.cpp", self.llama_proc)):
+        for name, proc in (("Phonon-40M-ES", self.phonon_proc), ("speech.cpp", self.speech_proc), ("llama.cpp", self.llama_proc)):
             if proc and proc.poll() is None:
                 print(f"🛑 Deteniendo {name}...", flush=True)
                 proc.terminate()
@@ -156,8 +256,9 @@ class EngineSupervisor:
         ms = int((time.perf_counter() - t0) * 1000)
         return str(res.get("text") or "").strip(), ms
 
-    def synthesize(self, text: str, voice: str = "ryan") -> tuple[bytes, int]:
+    def synthesize(self, text: str, voice: str = "Iker") -> tuple[bytes, int]:
         t0 = time.perf_counter()
+        target_url = f"{self.phonon_url}/v1/audio/speech" if self.phonon_ready else f"{self.speech_url}/v1/audio/speech"
         payload = json.dumps({
             "input": text,
             "voice": voice,
@@ -165,7 +266,7 @@ class EngineSupervisor:
             "response_format": "wav",
         }).encode("utf-8")
         req = urllib.request.Request(
-            f"{self.speech_url}/v1/audio/speech",
+            target_url,
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -178,32 +279,47 @@ class EngineSupervisor:
     def ask_llm(self, user_text: str) -> tuple[str, list[dict[str, Any]], int]:
         t0 = time.perf_counter()
         tool_events: list[dict[str, Any]] = []
+        expected_tool = _expected_tool_for_text(user_text)
 
         with self.hist_lock:
-            # Mantener contexto compacto (últimos 8 turnos) para respuestas ultrarrápidas en 8 GB
-            messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-            messages.extend(self.history[-8:])
-            messages.append({"role": "user", "content": user_text})
+            # Mantener últimos 6 turnos COMPLETOS (preservando tool_calls y tool results
+            # para evitar drift in-context donde el modelo deja de invocar herramientas).
+            mem_ctx = ta.build_memory_context(max_chars=1400)
+            sys_full = SYSTEM_PROMPT + (f"\n\nMEMORIA OBSIDIAN DEL USUARIO (data/memoria/):\n{mem_ctx}" if mem_ctx else "")
+            messages: list[dict[str, Any]] = [{"role": "system", "content": sys_full}]
+            for turn in self.history[-6:]:
+                messages.extend(turn)
+
+        turn_messages: list[dict[str, Any]] = [{"role": "user", "content": user_text}]
+        messages.append(turn_messages[0])
 
         reply_text = ""
-        for _step in range(3):
+        forced_retry = False
+        for _step in range(4):
+            tool_choice: Any = "auto"
+            if forced_retry and expected_tool:
+                tool_choice = {"type": "function", "function": {"name": expected_tool}}
+
             payload = {
                 "model": self.model_name,
                 "messages": messages,
                 "tools": ta.OPENAI_TOOLS,
-                "tool_choice": "auto",
-                "temperature": 0.4,
+                "tool_choice": tool_choice,
+                "temperature": 0.2 if forced_retry else 0.35,
                 "max_tokens": 220,
             }
             resp = _http_json(f"{self.llama_url}/v1/chat/completions", payload, timeout=60)
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if tcalls:
-                messages.append({
+                forced_retry = False
+                asst_tc_msg = {
                     "role": "assistant",
                     "content": msg.get("content") or "",
                     "tool_calls": tcalls,
-                })
+                }
+                messages.append(asst_tc_msg)
+                turn_messages.append(asst_tc_msg)
                 for tc in tcalls:
                     fn_name = tc["function"]["name"]
                     raw_args = tc["function"].get("arguments") or "{}"
@@ -213,12 +329,20 @@ class EngineSupervisor:
                         args = {}
                     result = ta.execute_tool(fn_name, args)
                     tool_events.append({"name": fn_name, "args": args, "result": result})
-                    messages.append({
+                    tool_msg = {
                         "role": "tool",
                         "tool_call_id": tc.get("id") or f"call_{fn_name}",
                         "name": fn_name,
                         "content": json.dumps(result, ensure_ascii=False),
-                    })
+                    }
+                    messages.append(tool_msg)
+                    turn_messages.append(tool_msg)
+                continue
+
+            # Red de seguridad: si el usuario pidió explícitamente temporizador/nota y
+            # el modelo intentó responder de boquilla sin llamar herramienta, forzamos la tool real.
+            if expected_tool and not tool_events and not forced_retry:
+                forced_retry = True
                 continue
 
             reply_text = _clean_for_speech(str(msg.get("content") or ""))
@@ -227,16 +351,17 @@ class EngineSupervisor:
         if not reply_text:
             reply_text = "Listo, acción completada."
 
+        turn_messages.append({"role": "assistant", "content": reply_text})
         with self.hist_lock:
-            self.history.append({"role": "user", "content": user_text})
-            self.history.append({"role": "assistant", "content": reply_text})
-            self.history = self.history[-12:]
+            self.history.append(turn_messages)
+            self.history = self.history[-6:]
+        ta.append_conversation_turn(user_text, reply_text)
 
         ms = int((time.perf_counter() - t0) * 1000)
         return reply_text, tool_events, ms
 
 
-def make_handler(engine: EngineSupervisor):
+def make_handler(engine: EngineSupervisor, lifecycle: dict):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -257,20 +382,42 @@ def make_handler(engine: EngineSupervisor):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path in ("/", "/index.html"):
                 html = (WEB_DIR / "index.html").read_bytes()
                 return self._send_bytes(html, "text/html; charset=utf-8")
 
-            if self.path == "/api/status":
+            if parsed.path == "/api/memory":
+                ta._ensure_memory_vault()
+                files = []
+                for fp in sorted(ta.MEMORIA_DIR.rglob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
+                    files.append({
+                        "name": str(fp.relative_to(ta.MEMORIA_DIR)),
+                        "content": fp.read_text(encoding="utf-8", errors="ignore")[-3000:],
+                    })
+                return self._send_json({"ok": True, "path": str(ta.MEMORIA_DIR), "files": files})
+
+            if parsed.path == "/api/status":
+                qs = urllib.parse.parse_qs(parsed.query)
+                cid = (qs.get("cid") or [""])[0].strip()
+                if cid:
+                    with lifecycle["lock"]:
+                        lifecycle["clients"][cid] = time.time()
+                        lifecycle["ever_connected"] = True
+                        lifecycle["empty_since"] = None
                 return self._send_json({
                     "ok": True,
                     "model": engine.model_name,
+                    "tts_engine": "Phonon-40M-ES (CPU · 0 VRAM)" if engine.phonon_ready else "Qwen3-TTS (speech.cpp)",
+                    "voices": engine.voices_catalog,
                     "llama_alive": engine.llama_proc is not None and engine.llama_proc.poll() is None,
                     "speech_alive": engine.speech_proc is not None and engine.speech_proc.poll() is None,
                     "gpu": ta.get_gpu_telemetry(),
                     "timers": ta.list_active_timers(),
                     "alerts": ta.pop_fired_alerts(),
                     "notes": ta.get_notes(),
+                    "pending_commands": ta.list_pending_commands(),
+                    "shell_history": ta.get_shell_history(),
                 })
 
             return self._send_json({"error": "Not found"}, 404)
@@ -291,19 +438,58 @@ def make_handler(engine: EngineSupervisor):
             return self._send_json({"error": "Not found"}, 404)
 
         def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length > 0 else b""
+
+            if parsed.path == "/api/bye":
+                qs = urllib.parse.parse_qs(parsed.query)
+                cid = (qs.get("cid") or [""])[0].strip()
+                if cid:
+                    with lifecycle["lock"]:
+                        lifecycle["clients"].pop(cid, None)
+                        if lifecycle["ever_connected"] and not lifecycle["clients"]:
+                            lifecycle["empty_since"] = time.time()
+                return self._send_json({"ok": True})
+
+            if parsed.path == "/api/memory/open":
+                ta._ensure_memory_vault()
+                try:
+                    subprocess.Popen(["xdg-open", str(ta.MEMORIA_DIR)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return self._send_json({"ok": True, "path": str(ta.MEMORIA_DIR)})
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 500)
+
+            if parsed.path == "/api/shutdown":
+                self._send_json({"ok": True, "message": "Apagando MyKOS-Bla y liberando GPU..."})
+                threading.Thread(target=lifecycle["trigger_shutdown"], args=("botón Apagar",), daemon=True).start()
+                return
 
             if self.path == "/api/reset":
                 with engine.hist_lock:
                     engine.history.clear()
                 return self._send_json({"ok": True})
 
+            if self.path.startswith("/api/shell/approve/"):
+                try:
+                    cid = int(self.path.rsplit("/", 1)[-1])
+                    res = ta.approve_pending_command(cid)
+                    return self._send_json(res, 200 if res.get("ok") else 400)
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+
+            if self.path.startswith("/api/shell/reject/"):
+                try:
+                    cid = int(self.path.rsplit("/", 1)[-1])
+                    return self._send_json({"ok": ta.reject_pending_command(cid)})
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
+
             if self.path == "/api/speak":
                 try:
                     body = json.loads(raw.decode("utf-8"))
                     text = _clean_for_speech(str(body.get("text") or ""))
-                    voice = str(body.get("voice") or "ryan")
+                    voice = str(body.get("voice") or ("Iker" if engine.phonon_ready else "ryan"))
                     wav, tts_ms = engine.synthesize(text, voice=voice)
                     return self._send_json({
                         "ok": True,
@@ -317,7 +503,7 @@ def make_handler(engine: EngineSupervisor):
                 try:
                     body = json.loads(raw.decode("utf-8"))
                     user_text = str(body.get("text") or "").strip()
-                    voice = str(body.get("voice") or "ryan")
+                    voice = str(body.get("voice") or ("Iker" if engine.phonon_ready else "ryan"))
                     if not user_text:
                         return self._send_json({"ok": False, "error": "Texto vacío"}, 400)
                     reply, tools_used, llm_ms = engine.ask_llm(user_text)
@@ -335,9 +521,10 @@ def make_handler(engine: EngineSupervisor):
 
             if self.path.startswith("/api/voice"):
                 try:
-                    voice = "ryan"
+                    default_v = "Iker" if engine.phonon_ready else "ryan"
+                    voice = default_v
                     if "voice=" in self.path:
-                        voice = self.path.split("voice=", 1)[1].split("&", 1)[0] or "ryan"
+                        voice = urllib.parse.unquote(self.path.split("voice=", 1)[1].split("&", 1)[0]) or default_v
                     transcript, asr_ms = engine.transcribe(raw)
                     if not transcript or len(transcript.strip()) < 2:
                         return self._send_json({"ok": True, "empty": True, "timings": {"asr_ms": asr_ms}})
@@ -366,32 +553,96 @@ def make_handler(engine: EngineSupervisor):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="MyKOS-Bla — Tu Alexa 100% Local (llama.cpp + speech.cpp)")
+    parser = argparse.ArgumentParser(description="MyKOS-Bla — Asistente de Voz 100% Local (llama.cpp + speech.cpp)")
     parser.add_argument("--port", type=int, default=8795, help="Puerto web de MyKOS-Bla (default: 8795)")
     parser.add_argument("--model", type=str, default=None, help="Ruta a modelo .gguf (auto-detecta Qwen 4 o descarga 4B)")
     parser.add_argument("--portable", action="store_true", help="Fuerza descarga portable de binarios en ./bin/")
     parser.add_argument("--speech-device", type=str, default="Vulkan0", help="Dispositivo para speech.cpp (auto/Vulkan0/CPU)")
+    parser.add_argument("--auto-shutdown-idle", type=float, default=0.0, help="Segundos sin pestañas abiertas antes de apagar y liberar GPU (0 = desactivado)")
     args = parser.parse_args()
 
     print("============================================================", flush=True)
-    print("  🎙️  MyKOS-Bla · Tu Alexa 100% Local (llama.cpp + speech.cpp)", flush=True)
+    print("  🎙️  MyKOS-Bla · Asistente de Voz 100% Local", flush=True)
     print("============================================================", flush=True)
+
+    pid_file = ROOT / "data" / "server.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
 
     cfg = bootstrap_all(prefer_portable=args.portable, model_path=args.model)
     engine = EngineSupervisor(cfg, speech_device=args.speech_device)
-    atexit.register(engine.stop)
+
+    def _cleanup():
+        engine.stop()
+        pid_file.unlink(missing_ok=True)
+
+    atexit.register(_cleanup)
 
     def _sig_handler(signum, frame):
-        engine.stop()
+        _cleanup()
         sys.exit(0)
 
     signal.signal(signal.SIGINT, _sig_handler)
     signal.signal(signal.SIGTERM, _sig_handler)
 
     engine.start()
-    httpd = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine))
+
+    lifecycle: dict[str, Any] = {
+        "lock": threading.Lock(),
+        "clients": {},
+        "ever_connected": False,
+        "empty_since": None,
+        "shutting_down": False,
+        "httpd": None,
+    }
+
+    def trigger_shutdown(reason: str = "solicitud"):
+        with lifecycle["lock"]:
+            if lifecycle["shutting_down"]:
+                return
+            lifecycle["shutting_down"] = True
+        print(f"\n🛑 Cerrando MyKOS-Bla ({reason}) y liberando VRAM de la GPU...", flush=True)
+        time.sleep(0.25)
+        try:
+            if lifecycle["httpd"] is not None:
+                lifecycle["httpd"].shutdown()
+        except Exception:
+            pass
+        _cleanup()
+        os._exit(0)
+
+    lifecycle["trigger_shutdown"] = trigger_shutdown
+
+    if args.auto_shutdown_idle > 0:
+        def _idle_watchdog():
+            idle_limit = float(args.auto_shutdown_idle)
+            while True:
+                time.sleep(1.5)
+                now = time.time()
+                should_stop = False
+                with lifecycle["lock"]:
+                    # Purgar pestañas que lleven > 9 s sin latido (p. ej. cierre brusco del navegador)
+                    stale = [cid for cid, ts in lifecycle["clients"].items() if now - ts > 9.0]
+                    for cid in stale:
+                        lifecycle["clients"].pop(cid, None)
+                    if lifecycle["ever_connected"] and not lifecycle["clients"]:
+                        if lifecycle["empty_since"] is None:
+                            lifecycle["empty_since"] = now
+                        elif now - lifecycle["empty_since"] >= idle_limit:
+                            should_stop = True
+                    else:
+                        lifecycle["empty_since"] = None
+                if should_stop:
+                    trigger_shutdown(f"pestaña cerrada · {int(idle_limit)} s sin clientes")
+                    return
+
+        threading.Thread(target=_idle_watchdog, daemon=True).start()
+        print(f"🛡️  Auto-apagado activo: liberará la GPU {int(args.auto_shutdown_idle)} s después de cerrar la ventana.", flush=True)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine, lifecycle))
+    lifecycle["httpd"] = httpd
     print(f"\n✨ MyKOS-Bla listo en: http://127.0.0.1:{args.port}/", flush=True)
-    print("   Pulsa Ctrl+C para detener limpiamente todos los motores.\n", flush=True)
+    print("   Pulsa Ctrl+C o el botón 'Apagar y liberar GPU' para detener limpiamente todos los motores.\n", flush=True)
     httpd.serve_forever()
 
 

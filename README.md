@@ -1,45 +1,55 @@
-# 🎙️ MyKOS-Bla — Tu Alexa 100% Local en 8 GB VRAM
+# MyKOS-Bla 2.0
 
-**Asistente de voz conversacional tipo Alexa que corre 100% en tu máquina, sin nube, sin API keys y sin tener que instalar manualmente `llama.cpp` ni `speech.cpp`.**
+Asistente de voz **100 % local, soberano y en tiempo real** para tu PC (diseñado para correr holgado en **4,5–5,6 GB de VRAM** en una gráfica doméstica de 8 GB), sin nube, sin telemetría y sin suscripciones.
 
-Proyecto del canal **[Tu máquina, Tus reglas](https://github.com/eskib0/MyKOS)** — diseñado para funcionar en una GPU doméstica de **8 GB de VRAM** con **cero dependencias Python externas** (solo Python 3 estándar).
+Parte del ecosistema abierto **[MyKOS](https://github.com/eskib0/MyKOS)** — *«Tu máquina, Tus reglas»*.
 
-## Qué lleva integrado (auto-descargable al primer arranque)
-Al ejecutar `./start.sh` (Linux/macOS) o `start.bat` (Windows), `bootstrap.py` detecta tu sistema y GPU y descarga de forma **portable** dentro de `./bin/`:
-- **Cerebro (`ggml-org/llama.cpp`):** `llama-server` precompilado (Vulkan / CUDA / Metal / CPU). Soporta **Qwen 4 35B-A3B (`--cpu-moe`)** en `2,89 GiB` VRAM (~44 tok/s con 32–64 GB RAM) o un modelo compacto **4B GGUF** si tienes 16 GB RAM.
-- **Oído + Boca (`nyosegawa/speech.cpp`):** `Qwen3-ASR-0.6B` (~160 ms en español) + `Qwen3-TTS-0.6B` (~0,8 s en español) + `Silero-VAD` en **`2,07 GiB` VRAM**.
-- **Los 4 motores vivos a la vez en 8 GB VRAM:** `~4,96 GiB` de VRAM reales en RTX 5060 8 GB.
+---
 
-## Habilidades locales incluidas (100% sin root)
-- ⏰ Hora y fecha en español natural
-- ⏱️ Temporizadores y cuentas atrás reales con **aviso hablado automático** al terminar
-- 💻 Telemetría real de tu PC y gráfica (`nvidia-smi`: temperatura, VRAM usada/libre, consumo, RAM, disco)
-- 📝 Notas y lista de tareas persistentes en `data/notes.json`
-- 🧮 Calculadora aritmética exacta (AST seguro)
-- 🌤️ Consulta opcional del clima (`wttr.in`)
-- 🎧 **Modo Manos Libres** (VAD en el navegador) o pulsar esfera / barra espaciadora
+## Qué incluye MyKOS-Bla 2.0
 
-## Arranque en 2 comandos
+| Módulo | Motor / Tecnología | Detalle real |
+| :--- | :--- | :--- |
+| **Oído (ASR)** | `speech.cpp` (`Qwen3-ASR-0.6B` Vulkan/CPU) | Transcripción local ultrarrápida (~`58–240 ms`) en español |
+| **Boca (TTS)** | `Phonon-40M-ES` (CPU · **0 MB VRAM**) | **24 voces en español** (España + neutro/México), selector en vivo |
+| **Cerebro (LLM)** | `llama.cpp` (`Qwen 4 35B-A3B` o cualquier GGUF) | Respuestas a velocidad de nube en **~4,5 GB de VRAM** |
+| **Mini-cerebro Obsidian** | `data/memoria/` (Markdown plano) | Recuerda preferencias (`perfil.md`) y conversaciones (`diario/YYYY-MM-DD.md`), compatible con Obsidian y accesible desde el botón **`🧠 Bóveda`** |
+| **Manos (Terminal segura)** | 3 niveles (Verde / Ámbar / Rojo) | Solo lectura al instante, acciones sensibles con botón 1-clic, comandos destructivos bloqueados |
+| **Gestión limpia de GPU** | Watchdog `--auto-shutdown-idle 8` + botón `⏻` | Al cerrar la pestaña o pulsar **Apagar y liberar GPU**, detiene los motores y libera toda la VRAM automáticamente |
+
+---
+
+## Instalación rápida (Linux)
 
 ```bash
 git clone https://github.com/eskib0/MyKOS-Bla.git
 cd MyKOS-Bla
-./start.sh
+python3 bootstrap.py
+./start.sh --port 8795 --speech-device Vulkan0 --auto-shutdown-idle 8
 ```
 
-Abre **`http://127.0.0.1:8795/`** en tu navegador y empieza a hablar con **MyKOS-Bla**.
+Luego abre **`http://127.0.0.1:8795`** en tu navegador (o usa `./launch_desktop.sh` para lanzarlo en modo app).
 
-### Opciones útiles
-```bash
-# Forzar descarga 100% portable de llama.cpp y speech.cpp dentro de ./bin/
-./start.sh --portable
+---
 
-# Usar un modelo .gguf concreto de tu disco
-./start.sh --model ~/models/qwen4-35b-a3b-q4_K_M.gguf
+## Mini-cerebro Obsidian (`data/memoria/`)
 
-# Cambiar puerto o dispositivo de speech.cpp (Vulkan0, auto, CPU)
-./start.sh --port 8795 --speech-device Vulkan0
-```
+MyKOS-Bla guarda automáticamente tus preferencias y un registro diario limpio en `data/memoria/` (excluido de Git en `.gitignore`):
+
+- `data/memoria/perfil.md`: preferencias y datos que le pidas recordar (*«recuerda siempre que...»*).
+- `data/memoria/diario/YYYY-MM-DD.md`: resumen automático de tus conversaciones para mantener continuidad entre reinicios.
+- Pulsa **`🧠 Bóveda`** en la interfaz para leer las notas o abrir la carpeta directamente en tu gestor de archivos / Obsidian.
+
+---
+
+## Seguridad de la terminal (3 niveles)
+
+- **Verde (automático):** solo lectura (`ls`, `df`, `free`, `ps`, `ss`, `sensors`, `git status`, `pactl get-sink-volume`).
+- **Ámbar (aprobación 1-clic en pantalla):** cambios controlados (`pactl set-sink-volume`, `xdg-open`, crear carpetas).
+- **Rojo (bloqueado siempre):** `sudo`, `rm -rf`, `dd`, `shutdown`, acceso a `~/.ssh`.
+
+---
 
 ## Licencia
-MIT — Tu máquina, Tus reglas.
+
+MIT — consulta [LICENSE](LICENSE).

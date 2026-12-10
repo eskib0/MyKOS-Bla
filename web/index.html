@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MyKOS-Bla · Alexa 100% Local</title>
+  <title>MyKOS-Bla · Asistente de Voz 100% Local</title>
   <style>
     :root {
       --bg: #070b14;
@@ -48,6 +48,12 @@
     }
     .pill.ok { border-color: var(--green); color: var(--green); }
     .pill.cyan { border-color: var(--cyan); color: var(--cyan); }
+    .btn-shutdown {
+      font-size: 12px; font-weight: 800; padding: 6px 13px; border-radius: 999px;
+      background: rgba(244, 63, 94, 0.14); border: 1px solid var(--red); color: var(--red);
+      cursor: pointer; transition: 0.15s;
+    }
+    .btn-shutdown:hover { background: var(--red); color: #fff; border-color: var(--red); }
 
     main {
       flex: 1; display: grid; grid-template-columns: 1.35fr 0.85fr;
@@ -162,6 +168,31 @@
       background: #101b32; border: 1px solid var(--border); color: var(--muted); cursor: pointer;
     }
     .sug:hover { color: var(--text); border-color: var(--cyan); }
+
+    .pending-cmd {
+      background: rgba(245, 158, 11, 0.10); border: 1px solid var(--amber);
+      border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .pending-cmd code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      color: #fde68a; background: #070b14; padding: 6px 8px; border-radius: 8px;
+      word-break: break-all; display: block;
+    }
+    .pending-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    button.ok-btn { background: var(--green); color: #051218; border-color: var(--green); padding: 5px 11px; font-size: 12px; }
+    .shell-console {
+      background: #060a13; border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; max-height: 170px; overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.4;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .shell-line { border-bottom: 1px dashed rgba(30, 48, 86, 0.6); padding-bottom: 5px; }
+    .shell-line:last-child { border-bottom: none; padding-bottom: 0; }
+    .lvl-badge { font-weight: 800; padding: 1px 6px; border-radius: 4px; font-size: 10px; margin-right: 6px; }
+    .lvl-green { background: rgba(16, 185, 129, 0.18); color: var(--green); }
+    .lvl-amber { background: rgba(245, 158, 11, 0.20); color: var(--amber); }
+    .lvl-red { background: rgba(244, 63, 94, 0.22); color: var(--red); }
+    .shell-out { color: var(--muted); white-space: pre-wrap; word-break: break-word; margin-top: 2px; font-size: 11px; }
   </style>
 </head>
 <body>
@@ -170,12 +201,14 @@
       <span class="brand-badge">100% LOCAL · CERO NUBE</span>
       <div>
         <h1>MyKOS-Bla</h1>
-        <span>Tu Alexa Local · llama.cpp + speech.cpp</span>
+        <span>Tu Asistente de Voz 100% Local · llama.cpp + speech.cpp + Phonon-40M-ES</span>
       </div>
     </div>
     <div class="hud-pills">
       <span class="pill cyan" id="pillModel">Modelo: cargando...</span>
       <span class="pill ok" id="pillGpu">GPU: --</span>
+      <button class="pill" id="btnVault" style="cursor:pointer;border:1px solid #a78bfa;color:#c4b5fd;background:rgba(167,139,250,0.14);font-weight:700;" title="Ver y abrir la bóveda Obsidian (data/memoria/)">🧠 Bóveda</button>
+      <button class="btn-shutdown" id="btnShutdown" title="Detiene todos los motores de MyKOS-Bla y libera la VRAM de la GPU al instante">⏻ Apagar y liberar GPU</button>
     </div>
   </header>
 
@@ -190,21 +223,20 @@
 
       <div class="controls-row">
         <button id="btnHandsFree">🎧 Manos Libres: OFF</button>
-        <select id="voiceSelect" title="Voz TTS en español">
-          <option value="ryan" selected>Voz: Ryan (Masculina)</option>
-          <option value="aiden">Voz: Aiden (Masculina)</option>
-          <option value="serena">Voz: Serena (Femenina)</option>
-          <option value="vivian">Voz: Vivian (Femenina)</option>
+        <select id="voiceSelect" title="Voz TTS en español (25 voces nativas Phonon-40M-ES)">
+          <option value="Iker" selected>Iker · España (M · cercano)</option>
         </select>
+        <button id="btnTestVoice" title="Escuchar una muestra rápida de la voz seleccionada">🔊 Probar</button>
         <button id="btnReset">🧹 Limpiar charla</button>
       </div>
 
       <div class="suggestions">
         <button class="sug" onclick="sendQuick('¿Qué hora es y qué día es hoy?')">⏰ Hora y fecha</button>
         <button class="sug" onclick="sendQuick('¿Cómo está mi gráfica y cuánta VRAM tengo libre?')">💻 Estado GPU</button>
+        <button class="sug" onclick="sendQuick('¿Qué procesos están ocupando la VRAM y la RAM ahora mismo?')">🔍 Procesos GPU/RAM</button>
         <button class="sug" onclick="sendQuick('Pon un temporizador de 15 segundos para el café')">⏱️ Temporizador 15 s</button>
-        <button class="sug" onclick="sendQuick('Apunta en mis notas grabar el vídeo 31 de MyKOS-Bla')">📝 Guardar nota</button>
-        <button class="sug" onclick="sendQuick('¿Cuánto es 248 por 17 más 95?')">🧮 Calcular</button>
+        <button class="sug" onclick="sendQuick('Apunta en mis notas probar la terminal local de MyKOS-Bla')">📝 Guardar nota</button>
+        <button class="sug" onclick="sendQuick('Abre la carpeta del Escritorio')">📂 Abrir Escritorio</button>
       </div>
 
       <div class="chat-box" id="chatBox"></div>
@@ -244,6 +276,17 @@
           <div class="list-empty">Sin notas guardadas todavía.</div>
         </div>
       </div>
+
+      <div class="card">
+        <div class="section-title">
+          <span>💻 Terminal Local (3 Niveles)</span>
+          <span style="font-size:10px;color:var(--muted)">🟢Auto · 🟡1-Clic · 🔴Bloq</span>
+        </div>
+        <div id="pendingCmds" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div id="shellConsole" class="shell-console">
+          <div class="list-empty">Sin comandos ejecutados todavía. Prueba: "¿Qué procesos ocupan la VRAM?".</div>
+        </div>
+      </div>
     </aside>
   </main>
 
@@ -267,6 +310,65 @@ let handsFree = false;
 let speechActive = false;
 let lastSpeechTs = 0;
 let currentAudio = null;
+let voicesLoaded = false;
+
+voiceSelect.addEventListener("change", () => {
+  try { localStorage.setItem("mykos_bla_voice", voiceSelect.value); } catch (e) {}
+});
+
+document.getElementById("btnTestVoice").addEventListener("click", async () => {
+  if (isBusy) return;
+  const v = voiceSelect.value;
+  isBusy = true;
+  setOrbState("thinking", "PROBANDO", `Sintetizando voz ${v} en CPU (0 VRAM)...`);
+  try {
+    const sr = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: `Hola, soy ${v}, tu asistente cien por cien local en castellano. ¿En qué te ayudo hoy?`,
+        voice: v,
+      }),
+    });
+    const sd = await sr.json();
+    if (sd.ok) {
+      document.getElementById("mTts").textContent = (sd.tts_ms || 0) + " ms";
+      await playAudioB64(sd.audio_b64);
+    }
+  } finally {
+    isBusy = false;
+    setOrbState("", handsFree ? "ESCUCHA" : "HABLAR", handsFree ? "Manos libres activo" : "Pulsa la esfera para hablar");
+  }
+});
+
+function populateVoices(voices) {
+  if (voicesLoaded || !Array.isArray(voices) || !voices.length) return;
+  voicesLoaded = true;
+  const saved = (() => { try { return localStorage.getItem("mykos_bla_voice"); } catch (e) { return null; } })();
+  const groups = new Map();
+  for (const v of voices) {
+    const g = v.group || "Voces";
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(v);
+  }
+  voiceSelect.innerHTML = "";
+  for (const [gName, items] of groups.entries()) {
+    const og = document.createElement("optgroup");
+    og.label = gName;
+    for (const it of items) {
+      const opt = document.createElement("option");
+      opt.value = it.id;
+      opt.textContent = it.label;
+      og.appendChild(opt);
+    }
+    voiceSelect.appendChild(og);
+  }
+  if (saved && voices.some(v => v.id === saved)) {
+    voiceSelect.value = saved;
+  } else {
+    voiceSelect.value = voices[0].id;
+  }
+}
 
 function setOrbState(cls, label, msg) {
   orb.className = "orb" + (cls ? " " + cls : "");
@@ -383,16 +485,75 @@ async function flushAudio() {
   await sendVoiceBlob(wavBlob);
 }
 
+let playbackCtx = null;
+let orbAnimId = null;
+
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
 async function playAudioB64(b64) {
-  return new Promise((resolve) => {
+  return new Promise(async (resolve) => {
     if (!b64) return resolve();
-    if (currentAudio) { currentAudio.pause(); currentAudio = null; }
-    const audio = new Audio("data:audio/wav;base64," + b64);
-    currentAudio = audio;
-    setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
-    audio.onended = () => { currentAudio = null; resolve(); };
-    audio.onerror = () => { currentAudio = null; resolve(); };
-    audio.play().catch(() => resolve());
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (e) {}
+      currentAudio = null;
+    }
+    if (orbAnimId) { cancelAnimationFrame(orbAnimId); orbAnimId = null; }
+
+    const finish = () => {
+      if (orbAnimId) { cancelAnimationFrame(orbAnimId); orbAnimId = null; }
+      orb.style.transform = "scale(1)";
+      orb.style.boxShadow = "";
+      currentAudio = null;
+      resolve();
+    };
+
+    try {
+      // Orbe reactivo en tiempo real a cada sílaba de la voz mediante Web Audio AnalyserNode
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      if (!playbackCtx) playbackCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (playbackCtx.state === "suspended") await playbackCtx.resume();
+      const audioBuf = await playbackCtx.decodeAudioData(bytes.buffer.slice(0));
+      const src = playbackCtx.createBufferSource();
+      src.buffer = audioBuf;
+      const outAnalyser = playbackCtx.createAnalyser();
+      outAnalyser.fftSize = 256;
+      src.connect(outAnalyser);
+      outAnalyser.connect(playbackCtx.destination);
+
+      const dataArr = new Uint8Array(outAnalyser.frequencyBinCount);
+      setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
+      currentAudio = { pause: () => { try { src.stop(); } catch (e) {} } };
+
+      const animateOrb = () => {
+        outAnalyser.getByteTimeDomainData(dataArr);
+        let sumSq = 0;
+        for (let i = 0; i < dataArr.length; i++) {
+          const v = (dataArr[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / dataArr.length);
+        const scale = 1 + Math.min(0.19, rms * 1.45);
+        const glow = Math.round(35 + Math.min(60, rms * 320));
+        orb.style.transform = `scale(${scale.toFixed(3)})`;
+        orb.style.boxShadow = `0 0 ${glow}px rgba(16, 185, 129, 0.72), inset 0 0 36px rgba(16, 185, 129, 0.35)`;
+        orbAnimId = requestAnimationFrame(animateOrb);
+      };
+      orbAnimId = requestAnimationFrame(animateOrb);
+      src.onended = finish;
+      src.start(0);
+    } catch (e) {
+      // Fallback seguro si el navegador bloquea AudioContext antes del primer gesto
+      const audio = new Audio("data:audio/wav;base64," + b64);
+      currentAudio = audio;
+      setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
+      audio.onended = finish;
+      audio.onerror = finish;
+      audio.play().catch(finish);
+    }
   });
 }
 
@@ -507,11 +668,24 @@ window.addEventListener("keydown", (e) => {
 async function deleteNote(id) { await fetch(`/api/notes/${id}`, { method: "DELETE" }); pollStatus(); }
 async function cancelTimer(id) { await fetch(`/api/timers/${id}`, { method: "DELETE" }); pollStatus(); }
 
+async function approveCmd(id) {
+  const r = await fetch(`/api/shell/approve/${id}`, { method: "POST" });
+  const d = await r.json();
+  appendMsg("bot", d.ok ? `✅ Comando ejecutado: ${d.command}` : `⚠️ Error al ejecutar: ${d.error || d.output || ""}`);
+  pollStatus();
+}
+async function rejectCmd(id) {
+  await fetch(`/api/shell/reject/${id}`, { method: "POST" });
+  appendMsg("bot", "🛑 Comando cancelado.");
+  pollStatus();
+}
+
 async function pollStatus() {
   try {
-    const r = await fetch("/api/status");
+    const r = await fetch("/api/status?cid=" + encodeURIComponent(CLIENT_ID));
     const d = await r.json();
-    document.getElementById("pillModel").textContent = "LLM: " + d.model;
+    populateVoices(d.voices);
+    document.getElementById("pillModel").textContent = "LLM: " + d.model + (d.tts_engine ? " · " + d.tts_engine : "");
     if (d.gpu && d.gpu.available) {
       const pct = Math.min(100, Math.round((d.gpu.vram_used_mib / d.gpu.vram_total_mib) * 100));
       document.getElementById("pillGpu").textContent = `${d.gpu.name} · ${(d.gpu.vram_used_mib/1024).toFixed(2)} / ${(d.gpu.vram_total_mib/1024).toFixed(1)} GiB`;
@@ -531,9 +705,40 @@ async function pollStatus() {
     }
     const nl = document.getElementById("notesList");
     if (d.notes && d.notes.length) {
-      nl.innerHTML = d.notes.map(n => `<div class="list-item"><span>${n.texto}</span><button class="danger" style="padding:4px 8px;font-size:12px" onclick="deleteNote(${n.id})">✕</button></div>`).join("");
+      nl.innerHTML = d.notes.map(n => `<div class="list-item"><span>${escHtml(n.texto)}</span><button class="danger" style="padding:4px 8px;font-size:12px" onclick="deleteNote(${n.id})">✕</button></div>`).join("");
     } else {
       nl.innerHTML = `<div class="list-empty">Sin notas guardadas todavía.</div>`;
+    }
+    const pc = document.getElementById("pendingCmds");
+    if (d.pending_commands && d.pending_commands.length) {
+      pc.innerHTML = d.pending_commands.map(c => `
+        <div class="pending-cmd">
+          <div style="font-size:12px;font-weight:700;color:var(--amber)">🟡 Aprobación 1-clic: ${escHtml(c.reason)}</div>
+          <code>$ ${escHtml(c.command)}</code>
+          <div class="pending-actions">
+            <button class="danger" style="padding:5px 10px;font-size:12px" onclick="rejectCmd(${c.id})">✕ Cancelar</button>
+            <button class="ok-btn" onclick="approveCmd(${c.id})">✔ Ejecutar</button>
+          </div>
+        </div>
+      `).join("");
+    } else {
+      pc.innerHTML = "";
+    }
+    const sc = document.getElementById("shellConsole");
+    if (d.shell_history && d.shell_history.length) {
+      sc.innerHTML = d.shell_history.slice().reverse().map(h => {
+        const cls = h.level === "green" ? "lvl-green" : (h.level === "red" ? "lvl-red" : "lvl-amber");
+        const tag = h.level === "green" ? "VERDE" : (h.level === "red" ? "ROJO" : "ÁMBAR");
+        const outShort = (h.output || "").slice(0, 180);
+        return `<div class="shell-line">
+          <span class="lvl-badge ${cls}">${tag}</span>
+          <span style="color:var(--muted)">[${escHtml(h.ts)}]</span>
+          <span style="color:var(--text)">$ ${escHtml(h.command)}</span>
+          ${outShort ? `<div class="shell-out">${escHtml(outShort)}</div>` : ""}
+        </div>`;
+      }).join("");
+    } else {
+      sc.innerHTML = `<div class="list-empty">Sin comandos ejecutados todavía. Prueba: "¿Qué procesos ocupan la VRAM?".</div>`;
     }
     // Avisos hablados automáticos cuando vence un temporizador
     if (d.alerts && d.alerts.length && !isBusy) {
@@ -552,8 +757,87 @@ async function pollStatus() {
   } catch (e) {}
 }
 
+const CLIENT_ID = "c-" + Math.random().toString(36).slice(2) + "-" + Date.now().toString(36);
+let isShuttingDown = false;
+
+window.addEventListener("pagehide", () => {
+  if (!isShuttingDown && navigator.sendBeacon) {
+    navigator.sendBeacon("/api/bye?cid=" + encodeURIComponent(CLIENT_ID));
+  }
+});
+
+document.getElementById("btnShutdown").addEventListener("click", async () => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  const btn = document.getElementById("btnShutdown");
+  btn.disabled = true;
+  btn.textContent = "Apagando GPU...";
+  try {
+    await fetch("/api/shutdown", { method: "POST" });
+  } catch (e) {}
+  document.body.innerHTML = `
+    <div style="margin:auto;text-align:center;padding:40px;max-width:520px;font-family:Inter,system-ui,sans-serif;color:#eef4ff;">
+      <div style="font-size:48px;margin-bottom:14px;">✅</div>
+      <h2 style="font-size:24px;margin-bottom:10px;color:#10b981;">MyKOS-Bla apagado · GPU liberada</h2>
+      <p style="color:#8ea2c6;font-size:15px;line-height:1.5;">Todos los motores locales (llama.cpp, speech.cpp y Phonon-40M-ES) se han detenido limpiamente. Ya puedes cerrar esta pestaña o lanzar llama serve.</p>
+    </div>
+  `;
+  setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
+});
+
 pollStatus();
-setInterval(pollStatus, 2000);
+setInterval(() => { if (!isShuttingDown) pollStatus(); }, 2000);
+
+// Modal Bóveda Obsidian (data/memoria/)
+const vaultModal = document.createElement("div");
+vaultModal.id = "vaultModal";
+vaultModal.style.cssText = "display:none;position:fixed;inset:0;background:rgba(4,8,16,0.82);z-index:9999;align-items:center;justify-content:center;padding:24px;";
+vaultModal.innerHTML = `
+  <div style="background:#0e1526;border:2px solid #a78bfa;border-radius:16px;max-width:780px;width:100%;max-height:82vh;display:flex;flex-direction:column;overflow:hidden;color:#eef4ff;font-family:Inter,system-ui,sans-serif;">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid #243252;background:#111a30;">
+      <div>
+        <strong style="color:#c4b5fd;font-size:16px;">🧠 Bóveda Obsidian de MyKOS-Bla</strong>
+        <div id="vaultPath" style="font-size:12px;color:#8ea2c6;margin-top:2px;"></div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="btnOpenVaultFolder" style="cursor:pointer;background:#10b981;color:#061210;border:none;border-radius:8px;padding:7px 12px;font-weight:700;font-size:13px;">📁 Abrir carpeta</button>
+        <button id="btnCloseVault" style="cursor:pointer;background:#243252;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-weight:700;font-size:13px;">✕</button>
+      </div>
+    </div>
+    <div id="vaultBody" style="padding:16px 18px;overflow:auto;display:flex;flex-direction:column;gap:12px;"></div>
+  </div>
+`;
+document.body.appendChild(vaultModal);
+
+async function openVaultModal() {
+  vaultModal.style.display = "flex";
+  const body = document.getElementById("vaultBody");
+  body.innerHTML = "<div style='color:#8ea2c6;'>Cargando notas de la bóveda...</div>";
+  try {
+    const r = await fetch("/api/memory");
+    const d = await r.json();
+    document.getElementById("vaultPath").textContent = d.path || "";
+    if (!d.files || !d.files.length) {
+      body.innerHTML = "<div style='color:#8ea2c6;'>Aún no hay notas guardadas.</div>";
+      return;
+    }
+    body.innerHTML = d.files.map(f => `
+      <div style="background:#090e1a;border:1px solid #243252;border-radius:10px;padding:12px;">
+        <div style="color:#00e5ff;font-weight:700;font-size:13px;margin-bottom:6px;">📄 ${f.name}</div>
+        <pre style="margin:0;white-space:pre-wrap;font-family:monospace;font-size:12.5px;color:#dbe7ff;line-height:1.45;">${f.content.replace(/</g, "&lt;")}</pre>
+      </div>
+    `).join("");
+  } catch (e) {
+    body.innerHTML = "<div style='color:#f43f5e;'>Error leyendo bóveda: " + e.message + "</div>";
+  }
+}
+
+document.getElementById("btnVault").addEventListener("click", openVaultModal);
+document.getElementById("btnCloseVault").addEventListener("click", () => { vaultModal.style.display = "none"; });
+vaultModal.addEventListener("click", (e) => { if (e.target === vaultModal) vaultModal.style.display = "none"; });
+document.getElementById("btnOpenVaultFolder").addEventListener("click", async () => {
+  await fetch("/api/memory/open", { method: "POST" });
+});
 </script>
 </body>
 </html>
