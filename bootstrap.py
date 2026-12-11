@@ -7,6 +7,8 @@ Zero dependencias externas (solo biblioteca estándar de Python 3).
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import platform
@@ -28,6 +30,25 @@ MODELS_DIR = ROOT / "models"
 
 USER_AGENT = "MyKOS-Bla-Bootstrap/1.0"
 
+# Versiones pineadas y checksums SHA-256 oficiales (protección cadena de suministro)
+LLAMA_RELEASE_TAG = "b13171"
+LLAMA_ASSET_SHA256 = {
+    f"llama-{LLAMA_RELEASE_TAG}-bin-ubuntu-vulkan-x64.tar.gz": "40233e459624654c2d05cc4e43df51c3072be4ac255e3d83e69380fe1a2708b0",
+    f"llama-{LLAMA_RELEASE_TAG}-bin-ubuntu-x64.tar.gz": "9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b",
+    f"llama-{LLAMA_RELEASE_TAG}-bin-win-vulkan-x64.zip": "71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd",
+    f"llama-{LLAMA_RELEASE_TAG}-bin-win-cpu-x64.zip": "5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",
+    f"llama-{LLAMA_RELEASE_TAG}-bin-macos-arm64.tar.gz": "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
+    f"llama-{LLAMA_RELEASE_TAG}-bin-macos-x64.tar.gz": "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
+}
+
+SPEECH_RELEASE_TAG = "v0.16.0"
+SPEECH_ASSET_SHA256 = {
+    "speech-0.16.0-linux-x64-vulkan.zip": "648ca4fc78330e371d146bf29ea830a2f40a2d6835d3813749b17be00f5c30e2",
+    "speech-0.16.0-linux-x64-cpu.zip": "b6dc6d57304e4cafdcef8ffcea8b66b461200bbbb4f6492da6e35fad3f7d1c67",
+    "speech-0.16.0-windows-x64-vulkan.zip": "b659f3cefd35909c14749cb8f7fff4c75550dd4bd510e0954d0b8393412e6e03",
+    "speech-0.16.0-macos-arm64-metal.zip": "1b497df376b99171ad392009ba8dcd8cc76e6a8ef5443b4e1bed6d043c8cc6b8",
+}
+
 # Modelos recomendados según RAM/VRAM del usuario
 MODEL_PRESETS = {
     "qwen4-35b-a3b": {
@@ -46,7 +67,8 @@ MODEL_PRESETS = {
         "local_candidates": [
             MODELS_DIR / "qwen3-4b-q4_k_m.gguf",
         ],
-        "hf_url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+        "hf_url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+        "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
         "filename": "qwen3-4b-q4_k_m.gguf",
         "extra_args": ["-ngl", "99", "--ctx-size", "8192"],
     },
@@ -59,39 +81,82 @@ def _http_json(url: str, timeout: int = 20):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _download_file(url: str, dst: Path, label: str = "") -> Path:
+def _download_file(url: str, dst: Path, label: str = "", expected_sha256: Optional[str] = None) -> Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     print(f"⬇️  Descargando {label or dst.name}...", flush=True)
-    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        last_pct = -1
-        while True:
-            chunk = resp.read(1024 * 256)
-            if not chunk:
-                break
-            out.write(chunk)
-            done += len(chunk)
-            if total > 0:
-                pct = int(done * 100 / total)
-                if pct >= last_pct + 10 or pct == 100:
-                    print(f"   {pct:3d}% ({done/1e6:.1f} / {total/1e6:.1f} MB)", flush=True)
-                    last_pct = pct
-    tmp.replace(dst)
+    hasher = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            last_pct = -1
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                out.write(chunk)
+                hasher.update(chunk)
+                done += len(chunk)
+                if total > 0:
+                    pct = int(done * 100 / total)
+                    if pct >= last_pct + 10 or pct == 100:
+                        print(f"   {pct:3d}% ({done/1e6:.1f} / {total/1e6:.1f} MB)", flush=True)
+                        last_pct = pct
+        actual_sha = hasher.hexdigest().lower()
+        if expected_sha256:
+            exp = expected_sha256.lower().removeprefix("sha256:")
+            if not hmac.compare_digest(actual_sha, exp):
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"SHA-256 inválido para {dst.name}: esperado {exp}, obtenido {actual_sha}"
+                )
+            print(f"   🔐 SHA-256 verificado ({actual_sha[:12]}...)", flush=True)
+        tmp.replace(dst)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return dst
+
+
+def _is_within_dir(base: Path, target: Path) -> bool:
+    try:
+        target.resolve().relative_to(base.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def _extract_archive(archive: Path, dst_dir: Path) -> None:
     dst_dir.mkdir(parents=True, exist_ok=True)
+    base = dst_dir.resolve()
     name = archive.name.lower()
     if name.endswith(".zip"):
         with zipfile.ZipFile(archive, "r") as zf:
-            zf.extractall(dst_dir)
+            for info in zf.infolist():
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise RuntimeError(f"Entrada symlink no permitida en zip: {info.filename}")
+                target = (base / info.filename).resolve()
+                if not _is_within_dir(base, target):
+                    raise RuntimeError(f"Path traversal detectado en zip: {info.filename}")
+            zf.extractall(base)
     elif name.endswith(".tar.gz") or name.endswith(".tgz"):
         with tarfile.open(archive, "r:gz") as tf:
-            tf.extractall(dst_dir)
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(base, filter="data")
+            else:
+                for member in tf.getmembers():
+                    if member.isdev() or member.isfifo():
+                        raise RuntimeError(f"Entrada especial no permitida en tar: {member.name}")
+                    target = (base / member.name).resolve()
+                    if not _is_within_dir(base, target):
+                        raise RuntimeError(f"Path traversal detectado en tar: {member.name}")
+                    if member.issym() or member.islnk():
+                        link_target = (target.parent / member.linkname).resolve() if member.issym() else (base / member.linkname).resolve()
+                        if not _is_within_dir(base, link_target):
+                            raise RuntimeError(f"Enlace fuera de destino en tar: {member.name} -> {member.linkname}")
+                tf.extractall(base)
     else:
         raise RuntimeError(f"Formato no soportado: {archive}")
 
@@ -170,19 +235,8 @@ def ensure_llama_server(prefer_portable: bool = False) -> tuple[Path, dict]:
         return found
 
     hw = detect_hardware()
-    print("🔎 Buscando última release oficial de ggml-org/llama.cpp con binarios precompilados...", flush=True)
-    releases = _http_json("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8")
-    target_release = None
-    for rel in releases:
-        assets = rel.get("assets", [])
-        if any(a["name"].startswith("llama-") and ("bin-" in a["name"]) for a in assets):
-            target_release = rel
-            break
-    if not target_release:
-        raise RuntimeError("No se encontró una release precompilada de ggml-org/llama.cpp.")
-
-    tag = target_release["tag_name"]
-    assets = {a["name"]: a["browser_download_url"] for a in target_release["assets"]}
+    tag = LLAMA_RELEASE_TAG
+    print(f"🔎 Descargando release verificada de ggml-org/llama.cpp ({tag})...", flush=True)
 
     # Selección automática de plataforma (Vulkan funciona en NVIDIA/AMD/Intel sin toolkit CUDA)
     patterns = []
@@ -200,12 +254,13 @@ def ensure_llama_server(prefer_portable: bool = False) -> tuple[Path, dict]:
             patterns.append(f"llama-{tag}-bin-macos-arm64.tar.gz")
         patterns.append(f"llama-{tag}-bin-macos-x64.tar.gz")
 
-    chosen = next((p for p in patterns if p in assets), None)
+    chosen = next((p for p in patterns if p in LLAMA_ASSET_SHA256), None)
     if not chosen:
-        raise RuntimeError(f"No hay binario compatible de llama.cpp {tag} para {hw}.")
+        raise RuntimeError(f"No hay binario verificado de llama.cpp {tag} para {hw}.")
 
+    url = f"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{chosen}"
     archive = LLAMA_DIR / chosen
-    _download_file(assets[chosen], archive, f"llama.cpp {tag} ({chosen})")
+    _download_file(url, archive, f"llama.cpp {tag} ({chosen})", expected_sha256=LLAMA_ASSET_SHA256[chosen])
     _extract_archive(archive, LLAMA_DIR)
     archive.unlink(missing_ok=True)
 
@@ -242,11 +297,9 @@ def ensure_speech(prefer_portable: bool = False) -> Path:
         return found
 
     hw = detect_hardware()
-    print("🔎 Buscando última release oficial de nyosegawa/speech.cpp...", flush=True)
-    rel = _http_json("https://api.github.com/repos/nyosegawa/speech.cpp/releases/latest")
-    tag = rel["tag_name"]
+    tag = SPEECH_RELEASE_TAG
     ver = tag.lstrip("v")
-    assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+    print(f"🔎 Descargando release verificada de nyosegawa/speech.cpp ({tag})...", flush=True)
 
     patterns = []
     if hw["os"] == "linux":
@@ -258,12 +311,13 @@ def ensure_speech(prefer_portable: bool = False) -> Path:
     elif hw["os"] == "darwin":
         patterns.append(f"speech-{ver}-macos-arm64-metal.zip")
 
-    chosen = next((p for p in patterns if p in assets), None)
+    chosen = next((p for p in patterns if p in SPEECH_ASSET_SHA256), None)
     if not chosen:
-        raise RuntimeError(f"No hay binario compatible de speech.cpp {tag} para {hw}.")
+        raise RuntimeError(f"No hay binario verificado de speech.cpp {tag} para {hw}.")
 
+    url = f"https://github.com/nyosegawa/speech.cpp/releases/download/{tag}/{chosen}"
     archive = SPEECH_DIR / chosen
-    _download_file(assets[chosen], archive, f"speech.cpp {tag} ({chosen})")
+    _download_file(url, archive, f"speech.cpp {tag} ({chosen})", expected_sha256=SPEECH_ASSET_SHA256[chosen])
     _extract_archive(archive, SPEECH_DIR)
     archive.unlink(missing_ok=True)
 
@@ -305,7 +359,7 @@ def resolve_llm_model(explicit_path: Optional[str] = None) -> tuple[Path, list[s
     # Descargar modelo compacto por defecto si el usuario clonó el repo desde cero
     compact = MODEL_PRESETS["qwen3-4b-compact"]
     dst = MODELS_DIR / compact["filename"]
-    _download_file(compact["hf_url"], dst, compact["name"])
+    _download_file(compact["hf_url"], dst, compact["name"], expected_sha256=compact.get("sha256"))
     return dst, list(compact["extra_args"])
 
 

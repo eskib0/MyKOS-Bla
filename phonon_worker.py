@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 MyKOS-Bla · Microservicio local de voz neuronal Phonon-40M-ES (CPU · 0 MiB VRAM).
-Expone /health, /voices y /v1/audio/speech (WAV PCM 16-bit 24 kHz) con 25 voces en español.
+Expone /health, /voices y /v1/audio/speech (WAV PCM 16-bit 24 kHz) con 24 voces en español.
 """
 
 from __future__ import annotations

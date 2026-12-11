@@ -1,6 +1,6 @@
 # MyKOS-Bla 2.0
 
-Asistente de voz **100 % local, soberano y en tiempo real** para tu PC (diseñado para correr holgado en **4,5–5,6 GB de VRAM** en una gráfica doméstica de 8 GB), sin nube, sin telemetría y sin suscripciones.
+Asistente de voz **local, soberano y en tiempo real** para tu PC (diseñado para correr holgado en **4,5–5,6 GB de VRAM** en una gráfica doméstica de 8 GB), sin suscripciones ni telemetría. Todo el pipeline de voz, LLM, memoria y terminal corre en local; la única llamada externa opcional es la herramienta `consultar_clima` (`wttr.in`), solo cuando preguntas explícitamente por el tiempo.
 
 Parte del ecosistema abierto **[MyKOS](https://github.com/eskib0/MyKOS)** — *«Tu máquina, Tus reglas»*.
 
@@ -12,7 +12,7 @@ Parte del ecosistema abierto **[MyKOS](https://github.com/eskib0/MyKOS)** — *�
 | :--- | :--- | :--- |
 | **Oído (ASR)** | `speech.cpp` (`Qwen3-ASR-0.6B` Vulkan/CPU) | Transcripción local ultrarrápida (~`58–240 ms`) en español |
 | **Boca (TTS)** | `Phonon-40M-ES` (CPU · **0 MB VRAM**) | **24 voces en español** (España + neutro/México), selector en vivo |
-| **Cerebro (LLM)** | `llama.cpp` (`Qwen 4 35B-A3B` o cualquier GGUF) | Respuestas a velocidad de nube en **~4,5 GB de VRAM** |
+| **Cerebro (LLM)** | `llama.cpp` (`Qwen3-4B` por defecto, `Qwen 4 35B-A3B` o cualquier GGUF) | En un clon limpio descarga `Qwen3-4B-Q4_K_M` (~2,5 GB, verificado por SHA-256); si ya tienes `Qwen 4 35B-A3B` en local lo auto-detecta (~4,5 GB VRAM) |
 | **Mini-cerebro Obsidian** | `data/memoria/` (Markdown plano) | Recuerda preferencias (`perfil.md`) y conversaciones (`diario/YYYY-MM-DD.md`), compatible con Obsidian y accesible desde el botón **`🧠 Bóveda`** |
 | **Manos (Terminal segura)** | 3 niveles (Verde / Ámbar / Rojo) | Solo lectura al instante, acciones sensibles con botón 1-clic, comandos destructivos bloqueados |
 | **Gestión limpia de GPU** | Watchdog `--auto-shutdown-idle 8` + botón `⏻` | Al cerrar la pestaña o pulsar **Apagar y liberar GPU**, detiene los motores y libera toda la VRAM automáticamente |
@@ -42,11 +42,19 @@ MyKOS-Bla guarda automáticamente tus preferencias y un registro diario limpio e
 
 ---
 
-## Seguridad de la terminal (3 niveles)
+## Seguridad local y terminal (3 niveles)
 
-- **Verde (automático):** solo lectura (`ls`, `df`, `free`, `ps`, `ss`, `sensors`, `git status`, `pactl get-sink-volume`).
-- **Ámbar (aprobación 1-clic en pantalla):** cambios controlados (`pactl set-sink-volume`, `xdg-open`, crear carpetas).
-- **Rojo (bloqueado siempre):** `sudo`, `rm -rf`, `dd`, `shutdown`, acceso a `~/.ssh`.
+- **API local endurecida:** escucha únicamente en `127.0.0.1`, valida `Host`/`Origin` locales y exige un token aleatorio por arranque (`X-MyKOS-Token`) en todas las operaciones mutantes y lectura de la bóveda.
+- **Bootstrap verificable:** binarios de `llama.cpp` y `speech.cpp` y modelo por defecto pineados por versión con comprobación **SHA-256** y extracción segura frente a *path traversal*.
+- **Verde (automático, solo lectura):** `ls`, `df`, `free`, `ps`, `ss`, `sensors`, `ip addr/route/link show`, `git status/log/diff/branch/remote -v`, `pactl get-sink-volume`.
+- **Ámbar (aprobación 1-clic en pantalla):** cambios controlados (`pactl set-sink-volume`, `xdg-open`, `ip link set`, `git branch -D`, crear carpetas).
+- **Rojo (bloqueado siempre):** `sudo`/`su`/`pkexec`/`doas` (incluso dentro de `$()` o backticks), `rm` recursivo+forzado (en cualquier forma de flags), `shutil.rmtree`, `dd`, `mkfs`, `shutdown`, y acceso a credenciales (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `.env`).
+
+## Tests locales
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ---
 

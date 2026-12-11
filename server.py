@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import base64
+import hmac
 import json
 import os
 import re
@@ -126,6 +127,8 @@ class EngineSupervisor:
         self.model_name = Path(cfg["gguf_path"]).name
         self.history: list[list[dict[str, Any]]] = []
         self.hist_lock = threading.Lock()
+        self.turn_lock = threading.Lock()
+        self._log_files: list[Any] = []
         self.logs_dir = ROOT / "data"
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
@@ -172,15 +175,17 @@ class EngineSupervisor:
         env.update(self.cfg.get("llama_env") or {})
         print(f"🧠 Arrancando llama.cpp ({self.model_name}) en :{self.llama_port}...", flush=True)
         llama_log = open(self.logs_dir / "llama.log", "wb")
+        self._log_files.append(llama_log)
         self.llama_proc = subprocess.Popen(llama_cmd, env=env, stdout=llama_log, stderr=subprocess.STDOUT)
         self._wait_health(f"{self.llama_url}/health", f"llama.cpp ({self.model_name})", timeout_s=150)
 
-        # 1b) Arrancar Phonon-40M-ES en CPU (0 MiB VRAM, 25 voces nativas en español) si está disponible
+        # 1b) Arrancar Phonon-40M-ES en CPU (0 MiB VRAM, 24 voces nativas en español) si está disponible
         phonon_py = self._find_phonon_python()
         phonon_script = ROOT / "phonon_worker.py"
         if phonon_py and phonon_script.exists():
-            print(f"🎙️ Arrancando Phonon-40M-ES (CPU · 0 VRAM · 25 voces ES) en :{self.phonon_port}...", flush=True)
+            print(f"🎙️ Arrancando Phonon-40M-ES (CPU · 0 VRAM · 24 voces ES) en :{self.phonon_port}...", flush=True)
             phonon_log = open(self.logs_dir / "phonon.log", "wb")
+            self._log_files.append(phonon_log)
             self.phonon_proc = subprocess.Popen(
                 [str(phonon_py), str(phonon_script), "--host", "127.0.0.1", "--port", str(self.phonon_port)],
                 stdout=phonon_log, stderr=subprocess.STDOUT,
@@ -211,7 +216,6 @@ class EngineSupervisor:
                 "--host", "127.0.0.1",
                 "--port", str(self.speech_port),
                 "--language", "es",
-                "--cors-origin", "*",
             ]
             print(f"🔊 Arrancando speech.cpp ({dev}) en :{self.speech_port}...", flush=True)
             speech_log = open(self.logs_dir / "speech.log", "wb")
@@ -232,9 +236,14 @@ class EngineSupervisor:
                     pass
                 time.sleep(0.4)
             if ready:
+                self._log_files.append(speech_log)
                 break
             if self.speech_proc.poll() is None:
                 self.speech_proc.terminate()
+            try:
+                speech_log.close()
+            except Exception:
+                pass
             print(f"   ⚠️ speech.cpp falló en {dev} (posible falta de VRAM), probando siguiente dispositivo...", flush=True)
             last_err = RuntimeError(f"speech.cpp falló en {dev}")
         else:
@@ -249,6 +258,12 @@ class EngineSupervisor:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+        for lf in self._log_files:
+            try:
+                lf.close()
+            except Exception:
+                pass
+        self._log_files.clear()
 
     def transcribe(self, wav_bytes: bytes) -> tuple[str, int]:
         t0 = time.perf_counter()
@@ -277,6 +292,10 @@ class EngineSupervisor:
         return wav, ms
 
     def ask_llm(self, user_text: str) -> tuple[str, list[dict[str, Any]], int]:
+        with self.turn_lock:
+            return self._ask_llm_locked(user_text)
+
+    def _ask_llm_locked(self, user_text: str) -> tuple[str, list[dict[str, Any]], int]:
         t0 = time.perf_counter()
         tool_events: list[dict[str, Any]] = []
         expected_tool = _expected_tool_for_text(user_text)
@@ -366,6 +385,26 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
         def log_message(self, fmt, *args):
             pass
 
+        def _guard(self, need_token: bool = False, allow_query_token: bool = False) -> bool:
+            """Anti DNS-rebinding (Host) + anti CSRF (Origin + token por arranque)."""
+            port = self.server.server_address[1]
+            if (self.headers.get("Host") or "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                self._send_json({"ok": False, "error": "Host no permitido"}, 403)
+                return False
+            origin = self.headers.get("Origin")
+            if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                self._send_json({"ok": False, "error": "Origin no permitido"}, 403)
+                return False
+            if need_token:
+                supplied = self.headers.get("X-MyKOS-Token") or ""
+                if not supplied and allow_query_token:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    supplied = (qs.get("token") or [""])[0]
+                if not hmac.compare_digest(supplied.encode("utf-8"), lifecycle["token"].encode("utf-8")):
+                    self._send_json({"ok": False, "error": "Token ausente o inválido"}, 403)
+                    return False
+            return True
+
         def _send_json(self, obj: Any, status: int = 200):
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
@@ -374,20 +413,31 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
             self.end_headers()
             self.wfile.write(body)
 
-        def _send_bytes(self, data: bytes, ctype: str, status: int = 200):
+        def _send_bytes(self, data: bytes, ctype: str, status: int = 200, no_store: bool = False):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
+            if no_store:
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
         def do_GET(self):
+            if not self._guard():
+                return
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
-                html = (WEB_DIR / "index.html").read_bytes()
-                return self._send_bytes(html, "text/html; charset=utf-8")
+                html = (
+                    (WEB_DIR / "index.html")
+                    .read_text(encoding="utf-8")
+                    .replace("__MYKOS_TOKEN__", lifecycle["token"])
+                    .encode("utf-8")
+                )
+                return self._send_bytes(html, "text/html; charset=utf-8", no_store=True)
 
             if parsed.path == "/api/memory":
+                if not self._guard(need_token=True):
+                    return
                 ta._ensure_memory_vault()
                 files = []
                 for fp in sorted(ta.MEMORIA_DIR.rglob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -414,7 +464,7 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                     "speech_alive": engine.speech_proc is not None and engine.speech_proc.poll() is None,
                     "gpu": ta.get_gpu_telemetry(),
                     "timers": ta.list_active_timers(),
-                    "alerts": ta.pop_fired_alerts(),
+                    "alerts": ta.peek_fired_alerts(),
                     "notes": ta.get_notes(),
                     "pending_commands": ta.list_pending_commands(),
                     "shell_history": ta.get_shell_history(),
@@ -423,6 +473,8 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
             return self._send_json({"error": "Not found"}, 404)
 
         def do_DELETE(self):
+            if not self._guard(need_token=True):
+                return
             if self.path.startswith("/api/notes/"):
                 try:
                     nid = int(self.path.rsplit("/", 1)[-1])
@@ -439,6 +491,8 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
+            if not self._guard(need_token=True, allow_query_token=(parsed.path == "/api/bye")):
+                return
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length > 0 else b""
 
@@ -464,6 +518,15 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                 self._send_json({"ok": True, "message": "Apagando MyKOS-Bla y liberando GPU..."})
                 threading.Thread(target=lifecycle["trigger_shutdown"], args=("botón Apagar",), daemon=True).start()
                 return
+
+            if parsed.path == "/api/alerts/ack":
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                    ids = body.get("ids") or []
+                    acked = ta.ack_fired_alerts(ids)
+                    return self._send_json({"ok": True, "acked": acked})
+                except Exception as exc:
+                    return self._send_json({"ok": False, "error": str(exc)}, 400)
 
             if self.path == "/api/reset":
                 with engine.hist_lock:
@@ -594,6 +657,7 @@ def main():
         "empty_since": None,
         "shutting_down": False,
         "httpd": None,
+        "token": uuid.uuid4().hex,
     }
 
     def trigger_shutdown(reason: str = "solicitud"):

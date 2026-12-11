@@ -40,14 +40,22 @@ _CMD_SEQ = 0
 
 # --- Seguridad Terminal Local de MyKOS-Bla (3 niveles: Verde / Ámbar / Rojo) ---
 _RED_PATTERNS = [
-    re.compile(r"(?:^|[;&|\s])(sudo|su|pkexec|doas)(?:\s|$)", re.I),
+    re.compile(r"(?:^|[;&|(\s`{])(sudo|su|pkexec|doas)(?:\s|$|[)`};&|])", re.I),
     re.compile(r"\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\brm\s+-rf\b|\brm\s+-fr\b", re.I),
     re.compile(r"\b(mkfs(?:\.\w+)?|dd|shred|wipefs|fdisk|parted|sfdisk)\b", re.I),
     re.compile(r"\b(shutdown|reboot|poweroff|halt)\b|systemctl\s+(poweroff|reboot|halt)", re.I),
-    re.compile(r"\b(chmod|chown)\s+-[a-z]*R", re.I),
+    re.compile(r"\b(chmod|chown)\b.*(?:\s--recursive\b|\s-[a-zA-Z]*R)", re.I),
     re.compile(r":\(\)\s*\{|>\s*/dev/(sd|nvme|hd)", re.I),
-    re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash|zsh|python)", re.I),
-    re.compile(r"(/\.ssh\b|/etc/shadow\b|/etc/sudoers\b|id_rsa|id_ed25519|\b\.env\b)", re.I),
+    re.compile(r"\b(curl|wget)\b.*\|\s*(sh|bash|zsh|python\d*)", re.I),
+    re.compile(r"\bshutil\.rmtree\s*\(", re.I),
+    re.compile(
+        r"(?:^|[/\s\"'=])\.(?:ssh|gnupg|aws|kube)(?:$|[/\s\"'])"
+        r"|(?:^|[/\s\"'=])(?:\.docker/config\.json|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf)(?:$|[/\s\"'])"
+        r"|/etc/(?:shadow|gshadow|sudoers)\b"
+        r"|\b(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys)\b"
+        r"|(?:^|[/\s\"'=])\.env(?:\.[a-z0-9_.-]+)?(?=$|[/\s\"'])",
+        re.I,
+    ),
 ]
 
 _SHELL_META_RE = re.compile(r"[;&|`$><\n\r]")
@@ -55,13 +63,107 @@ _SHELL_META_RE = re.compile(r"[;&|`$><\n\r]")
 _GREEN_BINARIES = {
     "nvidia-smi", "ps", "free", "df", "uptime", "uname", "ls", "pwd", "whoami",
     "hostname", "date", "cal", "sensors", "lscpu", "lsblk", "lsusb", "lspci",
-    "ss", "ip", "du", "wc", "head", "tail", "find", "grep", "rg", "which",
+    "ss", "du", "wc", "head", "tail", "find", "grep", "rg", "which",
     "whereis", "file", "stat", "cat", "top", "nproc",
 }
-_GREEN_GIT_SUBS = {"status", "log", "branch", "diff", "remote", "show", "rev-parse"}
+_GREEN_GIT_ALWAYS_RO = {"status", "log", "diff", "show", "rev-parse"}
+_GREEN_GIT_BRANCH_RO_FLAGS = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "--list"}
+_GREEN_IP_OBJECTS = {"addr", "address", "a", "link", "l", "route", "r", "neigh", "n", "rule"}
+_GREEN_IP_RO_ACTIONS = {"show", "list", "ls", "get"}
 _GREEN_SYSTEMCTL_SUBS = {"status", "is-active", "list-units", "list-timers"}
 _GREEN_PACTL_SUBS = {"get-sink-volume", "get-sink-mute", "get-default-sink", "list", "info"}
 _GREEN_WPCTL_SUBS = {"get-volume", "status"}
+_FIND_WRITE_FLAGS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+
+
+def _has_destructive_rm(cmd: str) -> bool:
+    """Detecta rm destructivo por tokens aunque las flags vengan separadas o en forma larga."""
+    normalized = re.sub(r"\$\(|[`(){}]", " ; ", cmd)
+    for seg in re.split(r"[;\n&|]+", normalized):
+        seg = seg.strip()
+        if not seg:
+            continue
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            toks = seg.split()
+        if not toks:
+            continue
+        i = 0
+        while i < len(toks) and (Path(toks[i]).name in ("env", "command", "nohup") or ("=" in toks[i] and not toks[i].startswith("-"))):
+            i += 1
+        if i >= len(toks) or Path(toks[i]).name != "rm":
+            continue
+        has_rec = False
+        has_force = False
+        targets: list[str] = []
+        end_opts = False
+        for t in toks[i + 1:]:
+            if not end_opts and t == "--":
+                end_opts = True
+                continue
+            if not end_opts and t.startswith("--"):
+                if t == "--recursive":
+                    has_rec = True
+                elif t == "--force":
+                    has_force = True
+            elif not end_opts and t.startswith("-") and len(t) > 1:
+                chars = set(t[1:])
+                if "r" in chars or "R" in chars:
+                    has_rec = True
+                if "f" in chars:
+                    has_force = True
+            else:
+                targets.append(t)
+        if has_rec and has_force:
+            return True
+        if has_rec and any(t in ("/", "/*", "~", "~/", "$HOME", "${HOME}") for t in targets):
+            return True
+    return False
+
+
+def _is_green_ip(tokens: list[str]) -> bool:
+    """Solo permite consultas de lectura con ip (nunca set/add/del/change/replace/flush)."""
+    args = tokens[1:]
+    idx = 0
+    while idx < len(args) and args[idx].startswith("-"):
+        idx += 1
+    if idx >= len(args):
+        return False
+    obj = args[idx]
+    if obj not in _GREEN_IP_OBJECTS:
+        return False
+    rest = args[idx + 1:]
+    if not rest:
+        return True
+    return rest[0] in _GREEN_IP_RO_ACTIONS
+
+
+def _is_green_git(tokens: list[str]) -> bool:
+    """Solo permite subcomandos y flags de solo lectura en git."""
+    args = tokens[1:]
+    idx = 0
+    while idx < len(args) and args[idx].startswith("-"):
+        flag = args[idx]
+        if flag == "-C" and idx + 1 < len(args):
+            idx += 2
+            continue
+        return False
+    if idx >= len(args):
+        return False
+    sub = args[idx]
+    rest = args[idx + 1:]
+    if any(t == "--output" or t.startswith("--output=") for t in rest):
+        return False
+    if sub in _GREEN_GIT_ALWAYS_RO:
+        return True
+    if sub == "branch":
+        return all(t in _GREEN_GIT_BRANCH_RO_FLAGS for t in rest)
+    if sub == "remote":
+        if not rest or all(t in ("-v", "--verbose") for t in rest):
+            return True
+        return rest[0] in ("show", "get-url")
+    return False
 
 
 def _audit_shell(level: str, command: str, status: str, exit_code: int | None = None, output: str = "") -> dict[str, Any]:
@@ -90,9 +192,12 @@ def classify_shell_command(command: str) -> tuple[str, str]:
     cmd = command.strip()
     if not cmd:
         return "red", "Comando vacío."
+    stripped_subst = re.sub(r"\$\(|[`(){}]", " ", cmd)
     for pat in _RED_PATTERNS:
-        if pat.search(cmd):
+        if pat.search(cmd) or pat.search(stripped_subst):
             return "red", "Comando bloqueado por política Nivel Rojo (destructivo, root o credenciales)."
+    if _has_destructive_rm(cmd):
+        return "red", "Comando bloqueado por política Nivel Rojo (borrado recursivo/forzado con rm)."
 
     # Si tiene pipes o encadenamientos, pasa a Nivel Ámbar para revisión humana 1-clic
     if _SHELL_META_RE.search(cmd):
@@ -109,16 +214,18 @@ def classify_shell_command(command: str) -> tuple[str, str]:
     sub = tokens[1] if len(tokens) > 1 else ""
 
     if prog in _GREEN_BINARIES:
-        # Evitar modificaciones en find (-delete / -exec) o top interactivo
-        if prog == "find" and any(t in ("-delete", "-exec", "-execdir") for t in tokens):
+        # Evitar modificaciones en find (-delete / -exec / -fprint) o top interactivo
+        if prog == "find" and any(t in _FIND_WRITE_FLAGS for t in tokens):
             return "amber", "find con modificación requiere confirmación 1-clic."
         if prog == "top" and "-b" not in tokens:
             return "amber", "top interactivo requiere confirmación."
         return "green", "Solo lectura (Nivel Verde)."
 
+    if prog == "ip" and _is_green_ip(tokens):
+        return "green", "Consulta de red solo lectura (Nivel Verde)."
     if prog == "ping" and ("-c" in tokens):
         return "green", "Ping acotado de solo lectura (Nivel Verde)."
-    if prog == "git" and sub in _GREEN_GIT_SUBS:
+    if prog == "git" and _is_green_git(tokens):
         return "green", "Git solo lectura (Nivel Verde)."
     if prog == "systemctl" and (sub in _GREEN_SYSTEMCTL_SUBS or (sub == "--user" and len(tokens) > 2 and tokens[2] in _GREEN_SYSTEMCTL_SUBS)):
         return "green", "Systemctl consulta (Nivel Verde)."
@@ -132,7 +239,7 @@ def classify_shell_command(command: str) -> tuple[str, str]:
 
 def _run_command_exec(command: str, level: str, use_shell: bool = False) -> dict[str, Any]:
     env = os.environ.copy()
-    env.setdefault("DISPLAY", ":1")
+    env.setdefault("DISPLAY", ":0")
     try:
         if use_shell:
             res = subprocess.run(
@@ -202,7 +309,7 @@ def approve_pending_command(cmd_id: int) -> dict[str, Any]:
     cmd_str = target["command"].strip()
     if cmd_str.startswith("xdg-open "):
         env = os.environ.copy()
-        env.setdefault("DISPLAY", ":1")
+        env.setdefault("DISPLAY", ":0")
         subprocess.Popen(["bash", "-lc", cmd_str], cwd=str(Path.home()), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _audit_shell("amber", cmd_str, "ok", 0, "Lanzado en segundo plano.")
         return {"ok": True, "level": "amber", "command": cmd_str, "exit_code": 0, "output": "Acción lanzada correctamente."}
@@ -275,13 +382,26 @@ def _load_notes() -> list[dict[str, Any]]:
     if not NOTES_FILE.exists():
         return []
     try:
-        return json.loads(NOTES_FILE.read_text(encoding="utf-8"))
+        data = json.loads(NOTES_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
     except Exception:
+        try:
+            backup = NOTES_FILE.with_suffix(f".corrupt.{int(time.time())}.json")
+            shutil.copy2(NOTES_FILE, backup)
+        except Exception:
+            pass
         return []
 
 
 def _save_notes(notes: list[dict[str, Any]]) -> None:
-    NOTES_FILE.write_text(json.dumps(notes, indent=2, ensure_ascii=False), encoding="utf-8")
+    NOTES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = NOTES_FILE.with_suffix(".json.tmp")
+    payload = json.dumps(notes, indent=2, ensure_ascii=False)
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, NOTES_FILE)
 
 
 def get_gpu_telemetry() -> dict[str, Any]:
@@ -364,6 +484,20 @@ def list_active_timers() -> list[dict[str, Any]]:
                 })
         _TIMERS[:] = remaining
     return out
+
+
+def peek_fired_alerts() -> list[dict[str, Any]]:
+    list_active_timers()
+    with _LOCK:
+        return list(_FIRED_ALERTS)
+
+
+def ack_fired_alerts(alert_ids: list[int]) -> int:
+    id_set = {int(x) for x in alert_ids}
+    with _LOCK:
+        before = len(_FIRED_ALERTS)
+        _FIRED_ALERTS[:] = [a for a in _FIRED_ALERTS if a.get("id") not in id_set]
+        return before - len(_FIRED_ALERTS)
 
 
 def pop_fired_alerts() -> list[dict[str, Any]]:
@@ -781,6 +915,8 @@ def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
 
         if name == "consultar_clima":
             ciudad = str(args.get("ciudad") or "Madrid").strip()
+            if not re.fullmatch(r"[\w\s,.'áéíóúüñÁÉÍÓÚÜÑ-]{1,60}", ciudad):
+                return {"ok": False, "error": "Nombre de ciudad inválido."}
             url = f"https://wttr.in/{urllib.parse.quote(ciudad)}?format=j1"
             req = urllib.request.Request(url, headers={"User-Agent": "curl/8.0"})
             with urllib.request.urlopen(req, timeout=5) as r:
