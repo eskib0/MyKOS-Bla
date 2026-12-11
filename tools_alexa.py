@@ -84,8 +84,8 @@ def _resolve_rm_target(raw: str) -> Path:
     home = Path.home().resolve()
     s = raw.strip()
     s = s.replace("${HOME}", str(home)).replace("$HOME", str(home))
-    while s.endswith("/*") or s.endswith("/**"):
-        s = s[: s.rfind("/*")] or "/"
+    while s.endswith("/*") or s.endswith("/**") or s.endswith("/.*"):
+        s = s[: s.rfind("/")] or "/"
     if s == "~":
         return home
     if s.startswith("~/"):
@@ -97,7 +97,7 @@ def _resolve_rm_target(raw: str) -> Path:
 
 
 def _has_destructive_rm(cmd: str) -> bool:
-    """Detecta rm destructivo por tokens aunque haya wrappers (env -i) o flags separadas/largas."""
+    """Detecta rm destructivo por tokens aunque haya wrappers (env -i/-S) o flags separadas/largas."""
     home = Path.home().resolve()
     root = Path("/")
     normalized = re.sub(r"\$\(|[`(){}]", " ; ", cmd)
@@ -121,7 +121,17 @@ def _has_destructive_rm(cmd: str) -> bool:
                     i += 1
                     if flag == "--":
                         break
-                    if flag in ("-u", "-C", "-S", "-n", "-c", "--unset", "--chdir", "--split-string"):
+                    if base_tok == "env" and (flag in ("-S", "--split-string") or flag.startswith("--split-string=")):
+                        split_arg = flag.split("=", 1)[1] if "=" in flag else (toks[i] if i < len(toks) else "")
+                        if "=" not in flag and i < len(toks):
+                            i += 1
+                        try:
+                            expanded = shlex.split(split_arg)
+                        except ValueError:
+                            expanded = split_arg.split()
+                        toks = toks[:i] + expanded + toks[i:]
+                        break
+                    if flag in ("-u", "-C", "-n", "-c", "--unset", "--chdir"):
                         i += 1
                 continue
             if "=" in toks[i] and not toks[i].startswith("-"):
@@ -155,7 +165,7 @@ def _has_destructive_rm(cmd: str) -> bool:
             return True
         if has_rec:
             for t in targets:
-                if t in ("/", "/*", "~", "~/", "~/*", "$HOME", "$HOME/", "${HOME}", "${HOME}/", ".", "./"):
+                if t in ("/", "/*", "~", "~/", "~/*", "~/.*", "$HOME", "$HOME/", "${HOME}", "${HOME}/", ".", "./", "*", ".*", "./*", "./.*"):
                     return True
                 resolved = _resolve_rm_target(t)
                 if resolved in (root, home):

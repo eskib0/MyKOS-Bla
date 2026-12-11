@@ -48,7 +48,8 @@ MyKOS-Bla guarda automáticamente tus preferencias y un registro diario limpio e
 - **Bootstrap verificable:** binarios de `llama.cpp` y `speech.cpp` y modelo por defecto pineados por versión con comprobación **SHA-256** y extracción segura frente a *path traversal*.
 - **Verde (automático, solo lectura):** `ls`, `df`, `free`, `ps`, `ss`, `sensors`, `ip addr/route/link show`, `git status/log/diff/branch/remote -v`, `pactl get-sink-volume`.
 - **Ámbar (aprobación 1-clic en pantalla):** cambios controlados (`pactl set-sink-volume`, `xdg-open`, `ip link set`, `git branch -D`, crear carpetas).
-- **Rojo (bloqueado siempre):** `sudo`/`su`/`pkexec`/`doas` (incluso dentro de `$()` o backticks), `rm` recursivo+forzado (en cualquier forma de flags), `shutil.rmtree`, `dd`, `mkfs`, `shutdown`, y acceso a credenciales (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `.env`).
+- **Rojo (bloqueado siempre):** `sudo`/`su`/`pkexec`/`doas` (incluso dentro de `$()` o backticks), `rm` recursivo+forzado (en cualquier forma de flags o vía `env -i`/`env -S`), `rm -r` sobre `/` o `$HOME` (incluyendo `*`/`.*`), `shutil.rmtree`, `dd`, `mkfs`, `shutdown`, y acceso a credenciales (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, `.config/gh`, `.config/gcloud`, `.config/rclone`, historiales de shell y `.env`).
+- **Política conservadora (*fail-closed*):** algunos comandos de lectura que contienen palabras reservadas sensibles como texto (p. ej. `grep sudo /var/log/auth.log` o `which su`) se bloquean por precaución de forma intencionada.
 
 ## Tests locales
 
