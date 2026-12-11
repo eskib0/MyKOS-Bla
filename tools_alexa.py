@@ -51,6 +51,8 @@ _RED_PATTERNS = [
     re.compile(
         r"(?:^|[/\s\"'=])\.(?:ssh|gnupg|aws|kube)(?:$|[/\s\"'])"
         r"|(?:^|[/\s\"'=])(?:\.docker/config\.json|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf)(?:$|[/\s\"'])"
+        r"|(?:^|[/\s\"'=])\.config/(?:gh/hosts\.yml|gcloud|rclone)(?:$|[/\s\"'])"
+        r"|(?:^|[/\s\"'=])\.(?:bash_history|zsh_history|history)(?:$|[/\s\"'])"
         r"|/etc/(?:shadow|gshadow|sudoers)\b"
         r"|\b(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys)\b"
         r"|(?:^|[/\s\"'=])\.env(?:\.[a-z0-9_.-]+)?(?=$|[/\s\"'])",
@@ -74,10 +76,30 @@ _GREEN_SYSTEMCTL_SUBS = {"status", "is-active", "list-units", "list-timers"}
 _GREEN_PACTL_SUBS = {"get-sink-volume", "get-sink-mute", "get-default-sink", "list", "info"}
 _GREEN_WPCTL_SUBS = {"get-volume", "status"}
 _FIND_WRITE_FLAGS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+_FILE_READER_BINS = {"cat", "head", "tail", "grep", "rg", "find", "stat", "file", "wc"}
+
+
+def _resolve_rm_target(raw: str) -> Path:
+    """Resuelve un objetivo de rm respecto al cwd real ($HOME) expandiendo ~/$HOME y quitando glob final."""
+    home = Path.home().resolve()
+    s = raw.strip()
+    s = s.replace("${HOME}", str(home)).replace("$HOME", str(home))
+    while s.endswith("/*") or s.endswith("/**"):
+        s = s[: s.rfind("/*")] or "/"
+    if s == "~":
+        return home
+    if s.startswith("~/"):
+        s = str(home / s[2:])
+    p = Path(s)
+    if not p.is_absolute():
+        p = home / p
+    return p.resolve(strict=False)
 
 
 def _has_destructive_rm(cmd: str) -> bool:
-    """Detecta rm destructivo por tokens aunque las flags vengan separadas o en forma larga."""
+    """Detecta rm destructivo por tokens aunque haya wrappers (env -i) o flags separadas/largas."""
+    home = Path.home().resolve()
+    root = Path("/")
     normalized = re.sub(r"\$\(|[`(){}]", " ; ", cmd)
     for seg in re.split(r"[;\n&|]+", normalized):
         seg = seg.strip()
@@ -90,8 +112,22 @@ def _has_destructive_rm(cmd: str) -> bool:
         if not toks:
             continue
         i = 0
-        while i < len(toks) and (Path(toks[i]).name in ("env", "command", "nohup") or ("=" in toks[i] and not toks[i].startswith("-"))):
-            i += 1
+        while i < len(toks):
+            base_tok = Path(toks[i]).name
+            if base_tok in ("env", "command", "nohup", "nice", "ionice"):
+                i += 1
+                while i < len(toks) and toks[i].startswith("-"):
+                    flag = toks[i]
+                    i += 1
+                    if flag == "--":
+                        break
+                    if flag in ("-u", "-C", "-S", "-n", "-c", "--unset", "--chdir", "--split-string"):
+                        i += 1
+                continue
+            if "=" in toks[i] and not toks[i].startswith("-"):
+                i += 1
+                continue
+            break
         if i >= len(toks) or Path(toks[i]).name != "rm":
             continue
         has_rec = False
@@ -117,7 +153,51 @@ def _has_destructive_rm(cmd: str) -> bool:
                 targets.append(t)
         if has_rec and has_force:
             return True
-        if has_rec and any(t in ("/", "/*", "~", "~/", "$HOME", "${HOME}") for t in targets):
+        if has_rec:
+            for t in targets:
+                if t in ("/", "/*", "~", "~/", "~/*", "$HOME", "$HOME/", "${HOME}", "${HOME}/", ".", "./"):
+                    return True
+                resolved = _resolve_rm_target(t)
+                if resolved in (root, home):
+                    return True
+    return False
+
+
+def _has_hidden_dotpath(args: list[str]) -> bool:
+    """Detecta referencias a archivos/carpetas ocultas (dotfiles) en argumentos de lectura."""
+    for tok in args:
+        if not tok or tok.startswith("-"):
+            continue
+        # Ignorar patrones simples como '*.py'
+        if "*" in tok and "/" not in tok and not tok.startswith("."):
+            continue
+        for part in tok.replace("\\", "/").split("/"):
+            if part.startswith(".") and part not in (".", ".."):
+                return True
+    return False
+
+
+def _is_broad_recursive_search(prog: str, tokens: list[str]) -> bool:
+    """Evita escaneos recursivos de todo $HOME o / en verde (p. ej. grep -r password ~)."""
+    if prog not in ("grep", "rg"):
+        return False
+    args = tokens[1:]
+    is_rec = prog == "rg" or any(
+        t == "--recursive" or (t.startswith("-") and not t.startswith("--") and ("r" in t[1:] or "R" in t[1:]))
+        for t in args
+    )
+    if not is_rec:
+        return False
+    home = Path.home().resolve()
+    root = Path("/")
+    non_flags = [t for t in args if not t.startswith("-")]
+    if len(non_flags) <= 1:
+        # Sin ruta explícita -> busca en cwd ($HOME)
+        return True
+    for target in non_flags[1:]:
+        if target in ("~", "~/", "$HOME", "$HOME/", "${HOME}", ".", "./", "/"):
+            return True
+        if _resolve_rm_target(target) in (home, root):
             return True
     return False
 
@@ -219,6 +299,10 @@ def classify_shell_command(command: str) -> tuple[str, str]:
             return "amber", "find con modificación requiere confirmación 1-clic."
         if prog == "top" and "-b" not in tokens:
             return "amber", "top interactivo requiere confirmación."
+        if prog in _FILE_READER_BINS and _has_hidden_dotpath(tokens[1:]):
+            return "amber", "Lectura de archivos/carpetas ocultas (dotfiles) requiere confirmación 1-clic."
+        if _is_broad_recursive_search(prog, tokens):
+            return "amber", "Búsqueda recursiva amplia en $HOME o raíz requiere confirmación 1-clic."
         return "green", "Solo lectura (Nivel Verde)."
 
     if prog == "ip" and _is_green_ip(tokens):
@@ -498,14 +582,6 @@ def ack_fired_alerts(alert_ids: list[int]) -> int:
         before = len(_FIRED_ALERTS)
         _FIRED_ALERTS[:] = [a for a in _FIRED_ALERTS if a.get("id") not in id_set]
         return before - len(_FIRED_ALERTS)
-
-
-def pop_fired_alerts() -> list[dict[str, Any]]:
-    list_active_timers()
-    with _LOCK:
-        alerts = list(_FIRED_ALERTS)
-        _FIRED_ALERTS.clear()
-        return alerts
 
 
 def cancel_timer_by_id(tid: int) -> bool:

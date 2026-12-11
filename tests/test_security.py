@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import uuid
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -60,10 +61,10 @@ class TestServerHardening(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
 
-    def _req(self, method: str, path: str, headers: dict | None = None, body: bytes = b""):
+    def _req(self, method: str, path: str, headers: dict | None = None, body: bytes = b"", omit_host: bool = False):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
         conn.putrequest(method, path, skip_host=True)
-        hdrs = {"Host": f"127.0.0.1:{self.port}"}
+        hdrs = {} if omit_host else {"Host": f"127.0.0.1:{self.port}"}
         if headers:
             hdrs.update(headers)
         if body:
@@ -78,9 +79,13 @@ class TestServerHardening(unittest.TestCase):
         return resp.status, res_hdrs, data
 
     def test_host_and_origin_guard(self):
+        st, _, _ = self._req("GET", "/api/status", omit_host=True)
+        self.assertEqual(st, 403)
         st, _, _ = self._req("GET", "/api/status", {"Host": f"evil.com:{self.port}"})
         self.assertEqual(st, 403)
         st, _, _ = self._req("GET", "/api/status", {"Origin": "https://evil.com"})
+        self.assertEqual(st, 403)
+        st, _, _ = self._req("GET", "/api/status", {"Origin": "null"})
         self.assertEqual(st, 403)
         st, _, _ = self._req("GET", "/api/status", {"Host": f"localhost:{self.port}"})
         self.assertEqual(st, 200)
@@ -108,7 +113,9 @@ class TestServerHardening(unittest.TestCase):
         st, _, _ = self._req("POST", "/api/reset", {"X-MyKOS-Token": self.token})
         self.assertEqual(st, 200)
 
-        # /api/bye accepts query token (sendBeacon)
+        # /api/bye accepts query token (sendBeacon) and rejects wrong query token
+        st, _, _ = self._req("POST", "/api/bye?cid=test1&token=wrong")
+        self.assertEqual(st, 403)
         st, _, _ = self._req("POST", f"/api/bye?cid=test1&token={self.token}")
         self.assertEqual(st, 200)
 
@@ -145,6 +152,12 @@ class TestShellClassifier(unittest.TestCase):
             "rm --recursive --force ~/Documentos",
             "rm -f -R /tmp/foo",
             "rm -r ~",
+            "rm -r ~/*",
+            "rm -r $HOME/",
+            f"rm -r {Path.home()}",
+            "rm -r .",
+            "env -i rm -r -f /tmp/x",
+            "env -u PATH FOO=1 rm --recursive --force /tmp/x",
             "echo hi && rm -r -f ~/x",
             "$(sudo id)",
             "`sudo id`",
@@ -162,6 +175,11 @@ class TestShellClassifier(unittest.TestCase):
             "cat .ssh/config",
             "cat .kube/config",
             "cat .docker/config.json",
+            "cat ~/.config/gh/hosts.yml",
+            "cat ~/.config/gcloud/application_default_credentials.json",
+            "cat ~/.config/rclone/rclone.conf",
+            "cat ~/.bash_history",
+            "cat ~/.zsh_history",
             "cat .env",
             "cat .env.production",
         ]
@@ -182,6 +200,11 @@ class TestShellClassifier(unittest.TestCase):
             "git diff --output=/tmp/out",
             "find . -fprint /tmp/out",
             "find . -delete",
+            "cat ~/.bashrc",
+            "cat .local/share/app.conf",
+            "grep -r password ~",
+            "rg secret ~",
+            "rm -r /tmp/carpeta_prueba",
             "pactl set-sink-volume @DEFAULT_SINK@ 50%",
             "xdg-open ~/Escritorio",
         ]
@@ -216,8 +239,32 @@ class TestShellClassifier(unittest.TestCase):
             self.assertEqual(lvl, "green", f"Expected green for {cmd!r}, got {lvl} ({reason})")
 
     def test_clima_sanitization(self):
-        res = ta.execute_tool("consultar_clima", {"ciudad": "Madrid?x=secret/../../etc"})
-        self.assertFalse(res.get("ok"))
+        for bad in ("Madrid?x=secret/../../etc", "Madrid; rm -rf ~", "Madrid\nX-Hdr: 1", "A" * 61):
+            res = ta.execute_tool("consultar_clima", {"ciudad": bad})
+            self.assertFalse(res.get("ok"), f"Expected rejection for {bad!r}")
+
+        fake_payload = json.dumps({
+            "current_condition": [{
+                "temp_C": "20", "FeelsLikeC": "19", "humidity": "50",
+                "windspeedKmph": "10", "weatherDesc": [{"value": "Sunny"}],
+            }]
+        }).encode("utf-8")
+
+        class _FakeResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return fake_payload
+
+        captured_urls = []
+        def _fake_open(req, timeout=5):
+            captured_urls.append(req.full_url)
+            return _FakeResp()
+
+        with mock.patch("tools_alexa.urllib.request.urlopen", side_effect=_fake_open):
+            for city in ("San Sebastián", "México DF", "A Coruña", "L'Hospitalet"):
+                res = ta.execute_tool("consultar_clima", {"ciudad": city})
+                self.assertEqual(res.get("temp_c"), "20", f"Failed valid city {city!r}: {res}")
+        self.assertTrue(any("San%20Sebasti%C3%A1n" in u for u in captured_urls))
 
 
 class TestBootstrapAndStorage(unittest.TestCase):
@@ -237,6 +284,49 @@ class TestBootstrapAndStorage(unittest.TestCase):
                 zf.writestr("../../pwn.txt", "bad")
             with self.assertRaises(RuntimeError):
                 bootstrap._extract_archive(bad_zip, base / "out_zip")
+
+    def test_tar_memberwise_blocks_two_stage_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            evil_tar = base / "two_stage.tar.gz"
+            with tarfile.open(evil_tar, "w:gz") as tf:
+                d = tarfile.TarInfo("a")
+                d.type = tarfile.DIRTYPE
+                d.mode = 0o755
+                tf.addfile(d)
+                sym = tarfile.TarInfo("a/b")
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = ".."
+                tf.addfile(sym)
+                esc = tarfile.TarInfo("a/b/../../escape.txt")
+                payload = b"pwned"
+                esc.size = len(payload)
+                tf.addfile(esc, io.BytesIO(payload))
+
+            out_evil = base / "sandbox" / "extract"
+            out_evil.mkdir(parents=True)
+            with tarfile.open(evil_tar, "r:gz") as tf:
+                with self.assertRaises(RuntimeError):
+                    bootstrap._extract_tar_memberwise(tf, out_evil.resolve())
+            self.assertFalse((base / "sandbox" / "escape.txt").exists())
+            self.assertFalse((base / "escape.txt").exists())
+
+            # Legitimate internal symlink (e.g. libfoo.so -> libfoo.so.0) still works
+            good_tar = base / "good_sym.tar.gz"
+            with tarfile.open(good_tar, "w:gz") as tf:
+                real = tarfile.TarInfo("lib/libfoo.so.0")
+                data = b"ELF"
+                real.size = len(data)
+                tf.addfile(real, io.BytesIO(data))
+                sym = tarfile.TarInfo("lib/libfoo.so")
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = "libfoo.so.0"
+                tf.addfile(sym)
+            out_good = base / "good_out"
+            out_good.mkdir()
+            with tarfile.open(good_tar, "r:gz") as tf:
+                bootstrap._extract_tar_memberwise(tf, out_good.resolve())
+            self.assertTrue((out_good / "lib" / "libfoo.so").is_symlink())
 
     def test_download_sha256_verification(self):
         with tempfile.TemporaryDirectory() as td:
@@ -278,6 +368,11 @@ class TestUIConsistency(unittest.TestCase):
         self.assertIn("📄 ${escHtml(f.name)}", html)
         self.assertIn("escHtml(e.message)", html)
         self.assertNotIn("25 voces", html)
+        # Verify ACK happens AFTER playAudioB64 inside drainAlertsQueue
+        m = re.search(r"async function drainAlertsQueue\(\).*?\n\}", html, re.S)
+        self.assertIsNotNone(m)
+        fn_body = m.group(0)
+        self.assertLess(fn_body.index("playAudioB64"), fn_body.index("/api/alerts/ack"))
 
         srv_src = (ROOT / "server.py").read_text(encoding="utf-8")
         self.assertNotIn("25 voces", srv_src)

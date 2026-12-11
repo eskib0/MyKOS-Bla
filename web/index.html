@@ -773,13 +773,6 @@ async function drainAlertsQueue() {
   try {
     while (pendingAlertsQueue.length) {
       const al = pendingAlertsQueue.shift();
-      try {
-        await fetch("/api/alerts/ack", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: [al.id] }),
-        });
-      } catch (e) {}
       appendMsg("bot", "⏰ " + al.message);
       try {
         const sr = await fetch("/api/speak", {
@@ -789,7 +782,15 @@ async function drainAlertsQueue() {
         });
         const sd = await sr.json();
         if (sd.ok) await playAudioB64(sd.audio_b64);
-      } catch (e) {}
+      } catch (e) {} finally {
+        try {
+          await fetch("/api/alerts/ack", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: [al.id] }),
+          });
+        } catch (e) {}
+      }
     }
   } finally {
     alertDraining = false;

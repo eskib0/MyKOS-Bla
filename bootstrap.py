@@ -128,6 +128,21 @@ def _is_within_dir(base: Path, target: Path) -> bool:
         return False
 
 
+def _extract_tar_memberwise(tf: tarfile.TarFile, base: Path) -> None:
+    """Extracción miembro a miembro segura frente a escapes por symlink en varias etapas (<3.12)."""
+    for member in tf.getmembers():
+        if member.isdev() or member.isfifo():
+            raise RuntimeError(f"Entrada especial no permitida en tar: {member.name}")
+        target = (base / member.name).resolve()
+        if not _is_within_dir(base, target) or not _is_within_dir(base, target.parent):
+            raise RuntimeError(f"Path traversal detectado en tar: {member.name}")
+        if member.issym() or member.islnk():
+            link_target = (target.parent / member.linkname).resolve() if member.issym() else (base / member.linkname).resolve()
+            if not _is_within_dir(base, link_target):
+                raise RuntimeError(f"Enlace fuera de destino en tar: {member.name} -> {member.linkname}")
+        tf.extract(member, base)
+
+
 def _extract_archive(archive: Path, dst_dir: Path) -> None:
     dst_dir.mkdir(parents=True, exist_ok=True)
     base = dst_dir.resolve()
@@ -146,17 +161,7 @@ def _extract_archive(archive: Path, dst_dir: Path) -> None:
             if hasattr(tarfile, "data_filter"):
                 tf.extractall(base, filter="data")
             else:
-                for member in tf.getmembers():
-                    if member.isdev() or member.isfifo():
-                        raise RuntimeError(f"Entrada especial no permitida en tar: {member.name}")
-                    target = (base / member.name).resolve()
-                    if not _is_within_dir(base, target):
-                        raise RuntimeError(f"Path traversal detectado en tar: {member.name}")
-                    if member.issym() or member.islnk():
-                        link_target = (target.parent / member.linkname).resolve() if member.issym() else (base / member.linkname).resolve()
-                        if not _is_within_dir(base, link_target):
-                            raise RuntimeError(f"Enlace fuera de destino en tar: {member.name} -> {member.linkname}")
-                tf.extractall(base)
+                _extract_tar_memberwise(tf, base)
     else:
         raise RuntimeError(f"Formato no soportado: {archive}")
 
