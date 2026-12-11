@@ -15,6 +15,7 @@ import threading
 import time
 import unittest
 from unittest import mock
+import urllib.error
 import uuid
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -38,6 +39,9 @@ class DummyEngine:
     turn_lock = threading.Lock()
     history: list = []
 
+    def refresh_memory_context(self) -> None:
+        pass
+
 
 class TestServerHardening(unittest.TestCase):
     def setUp(self):
@@ -58,6 +62,7 @@ class TestServerHardening(unittest.TestCase):
         self.thread.start()
 
     def tearDown(self):
+        ta.set_web_online(True)
         self.httpd.shutdown()
         self.httpd.server_close()
 
@@ -85,6 +90,32 @@ class TestServerHardening(unittest.TestCase):
         self.assertEqual(st, 403)
         st, _, _ = self._req("GET", "/api/status", {"Origin": "https://evil.com"})
         self.assertEqual(st, 403)
+
+    def test_web_toggle_endpoint_requires_token(self):
+        st, _, _ = self._req("POST", "/api/web/toggle", body=json.dumps({"enabled": False}).encode())
+        self.assertEqual(st, 403)
+        st, _, body = self._req(
+            "POST",
+            "/api/web/toggle",
+            {"X-MyKOS-Token": self.token, "Content-Type": "application/json"},
+            body=json.dumps({"enabled": False}).encode(),
+        )
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(body)["web_online"])
+        self.assertFalse(ta.is_web_online())
+
+        st, _, body = self._req("GET", "/api/status", {"X-MyKOS-Token": self.token})
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(body)["web_online"])
+
+        st, _, body = self._req(
+            "POST",
+            "/api/web/toggle",
+            {"X-MyKOS-Token": self.token, "Content-Type": "application/json"},
+            body=json.dumps({"enabled": True}).encode(),
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["web_online"])
         st, _, _ = self._req("GET", "/api/status", {"Origin": "null"})
         self.assertEqual(st, 403)
         st, _, _ = self._req("GET", "/api/status", {"Host": f"localhost:{self.port}"})
@@ -376,6 +407,24 @@ class TestBootstrapAndStorage(unittest.TestCase):
         finally:
             ta.NOTES_FILE = orig
 
+    def test_memory_append_and_recent_search(self):
+        orig_mem, orig_dia = ta.MEMORIA_DIR, ta.DIARIO_DIR
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                ta.MEMORIA_DIR = Path(td) / "memoria"
+                ta.DIARIO_DIR = ta.MEMORIA_DIR / "diario"
+                ta.append_conversation_turn("Hablamos del caso de Pinoso", "En Pinoso hace sol.")
+                ta.append_conversation_turn("Y luego de OpenAI y agentes", "Sí, el caso de agentes autónomos.")
+                ctx = ta.build_memory_context()
+                self.assertIn("Pinoso", ctx)
+                self.assertIn("OpenAI", ctx)
+                # Conversational recall without specific keyword returns newest turn first
+                res = ta.search_memory_notes("te acuerdas de lo que estábamos hablando hace un momento")
+                self.assertTrue(res["resultados"])
+                self.assertIn("OpenAI", res["resultados"][0]["texto"])
+        finally:
+            ta.MEMORIA_DIR, ta.DIARIO_DIR = orig_mem, orig_dia
+
 
 class TestUIConsistency(unittest.TestCase):
     def test_xss_escapes_and_voice_count(self):
@@ -385,6 +434,8 @@ class TestUIConsistency(unittest.TestCase):
         self.assertIn("escHtml(e.message)", html)
         self.assertIn("/call-visual.js", html)
         self.assertIn("MyKOSCallVisual.mount", html)
+        self.assertIn("btnWebToggle", html)
+        self.assertIn("/api/web/toggle", html)
         self.assertNotIn("25 voces", html)
         # Verify ACK happens AFTER playAudioB64 inside drainAlertsQueue
         m = re.search(r"async function drainAlertsQueue\(\).*?\n\}", html, re.S)
@@ -400,6 +451,110 @@ class TestUIConsistency(unittest.TestCase):
         self.assertNotIn("25 voces", ph_src)
         voice_entries = re.findall(r'\{"id":\s*"[^"]+"', ph_src)
         self.assertEqual(len(voice_entries), 24)
+
+
+class TestWebReadOnlySecurity(unittest.TestCase):
+    def tearDown(self):
+        ta.set_web_online(True)
+
+    def test_ssrf_blocks_private_loopback_schemes_and_ports(self):
+        blocked = [
+            "file:///etc/passwd",
+            "ftp://example.com/file",
+            "http://127.0.0.1/",
+            "http://127.0.0.1:8795/api/status",
+            "http://localhost/secret",
+            "http://169.254.169.254/latest/meta-data",
+            "http://192.168.1.1/",
+            "http://10.0.0.1/",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://mybox.local/",
+            "https://user:pass@example.com/",
+            "https://example.com:8090/",
+        ]
+        for url in blocked:
+            with self.assertRaises(ValueError, msg=f"Should block SSRF URL: {url}"):
+                ta._validate_public_url(url)
+
+        # DNS resolving to private IP must also be blocked
+        fake_priv = [(2, 1, 6, "", ("10.0.0.42", 443))]
+        with mock.patch("tools_alexa.socket.getaddrinfo", return_value=fake_priv):
+            with self.assertRaises(ValueError):
+                ta._validate_public_url("https://rebind.example.com/path")
+
+        # Public IPv4 passes validation
+        fake_pub = [(2, 1, 6, "", ("93.184.216.34", 443))]
+        with mock.patch("tools_alexa.socket.getaddrinfo", return_value=fake_pub):
+            clean, port = ta._validate_public_url("https://example.com/news")
+            self.assertEqual(clean, "https://example.com/news")
+            self.assertEqual(port, 443)
+
+    def test_redirect_to_localhost_blocked(self):
+        fake_pub = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+        class _FakeOpener:
+            def open(self, req, timeout=6.0):
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    302,
+                    "Found",
+                    {"Location": "http://127.0.0.1/secret"},
+                    None,
+                )
+
+        with mock.patch("tools_alexa.socket.getaddrinfo", return_value=fake_pub):
+            with mock.patch("tools_alexa.urllib.request.build_opener", return_value=_FakeOpener()):
+                res = ta.web_read_page("https://example.com/redirect")
+        self.assertFalse(res["ok"])
+        self.assertIn("anti-SSRF", res["error"])
+
+    def test_offline_mode_blocks_all_network_tools(self):
+        ta.set_web_online(False)
+        with mock.patch("tools_alexa._safe_http_get", side_effect=AssertionError("Must not call network offline")):
+            with mock.patch("tools_alexa.urllib.request.urlopen", side_effect=AssertionError("Must not call network offline")):
+                r1 = ta.execute_tool("buscar_web", {"consulta": "noticias IA"})
+                r2 = ta.execute_tool("leer_web", {"url": "https://example.com"})
+                r3 = ta.execute_tool("consultar_clima", {"ciudad": "Madrid"})
+        for r in (r1, r2, r3):
+            self.assertFalse(r["ok"])
+            self.assertTrue(r.get("offline"))
+
+    def test_html_extractor_rss_and_dtd_block(self):
+        sample_html = (
+            "<html><head><title>Noticias IA</title><style>body{color:red}</style>"
+            "<script>alert('xss')</script></head>"
+            "<body><nav>Menu</nav><article><h1>Nuevo modelo local</h1>"
+            "<p>Corre en RTX 5060 con baja latencia.</p></article></body></html>"
+        )
+        with mock.patch(
+            "tools_alexa._safe_http_get",
+            return_value=(sample_html.encode("utf-8"), "text/html; charset=utf-8", "https://example.com/ia"),
+        ):
+            r = ta.web_read_page("https://example.com/ia")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["titulo"], "Noticias IA")
+        self.assertIn("Nuevo modelo local", r["texto"])
+        self.assertNotIn("alert('xss')", r["texto"])
+        self.assertIn("DATOS EXTERNOS DE SOLO LECTURA", r["aviso_seguridad"])
+
+        rss_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><rss><channel>'
+            '<item><title>Agentes locales 2026</title><link>https://example.com/a</link>'
+            '<pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate><source>TechES</source>'
+            '<description>&lt;b&gt;Resumen&lt;/b&gt; de hoy</description></item>'
+            '</channel></rss>'
+        )
+        with mock.patch("tools_alexa._safe_http_get", return_value=(rss_xml.encode("utf-8"), "application/rss+xml", "https://news.google.com/rss")):
+            hits = ta._search_google_news_rss("agentes locales")
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["fuente"], "TechES")
+        self.assertEqual(hits[0]["resumen"], "Resumen de hoy")
+
+        xxe_xml = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "boom">]><rss/>'
+        with mock.patch("tools_alexa._safe_http_get", return_value=(xxe_xml.encode("utf-8"), "application/xml", "https://news.google.com/rss")):
+            with self.assertRaises(ValueError):
+                ta._search_google_news_rss("test")
 
 
 if __name__ == "__main__":
