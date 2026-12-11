@@ -70,42 +70,31 @@
       position: relative; overflow: hidden;
     }
 
-    /* Esfera animada tipo Alexa */
+    /* Orbe oficial de MyKOS (Canvas 2D con 72 barras de espectro real) */
     .orb-wrap {
-      display: flex; flex-direction: column; align-items: center; gap: 16px;
-      margin-top: 12px;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      margin-top: 4px;
     }
     .orb {
-      width: 210px; height: 210px; border-radius: 50%; cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
-      position: relative; transition: transform 0.12s ease, box-shadow 0.25s ease;
-      background: radial-gradient(circle at 35% 30%, #194b75, #0a172b 72%);
-      border: 3px solid var(--cyan);
-      box-shadow: 0 0 38px rgba(0, 229, 255, 0.28), inset 0 0 30px rgba(0, 229, 255, 0.18);
-      user-select: none;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      position: relative; border-radius: 50%; user-select: none;
+      transition: transform 0.18s ease, filter 0.2s ease;
     }
-    .orb.listening {
-      border-color: var(--cyan);
-      background: radial-gradient(circle at 35% 30%, #00c8ff, #092642 72%);
-      box-shadow: 0 0 65px rgba(0, 229, 255, 0.65), inset 0 0 40px rgba(0, 229, 255, 0.35);
+    .orb:hover { transform: scale(1.025); filter: brightness(1.06); }
+    .orb:active { transform: scale(0.985); }
+    .orb-canvas {
+      width: min(268px, 64vw); height: auto; aspect-ratio: 1; display: block;
     }
-    .orb.thinking {
-      border-color: var(--amber);
-      background: radial-gradient(circle at 35% 30%, #f59e0b, #2b1d07 72%);
-      box-shadow: 0 0 60px rgba(245, 158, 11, 0.55);
-      animation: pulse 1.2s infinite ease-in-out;
+    .orb-label {
+      font-size: 12px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+      padding: 4px 14px; border-radius: 999px;
+      background: rgba(15, 22, 38, 0.85); border: 1px solid rgba(90, 182, 216, 0.45);
+      color: #7ad2ec; transition: border-color 0.25s ease, color 0.25s ease;
     }
-    .orb.speaking {
-      border-color: var(--green);
-      background: radial-gradient(circle at 35% 30%, #10b981, #07291e 72%);
-      box-shadow: 0 0 65px rgba(16, 185, 129, 0.65);
-    }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.06); }
-    }
-    .orb-label { font-size: 16px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; }
-    .state-text { font-size: 15px; color: var(--muted); font-weight: 600; min-height: 22px; }
+    .orb-wrap.listening .orb-label { border-color: rgba(236, 184, 112, 0.75); color: #ecb870; }
+    .orb-wrap.thinking .orb-label { border-color: rgba(176, 158, 255, 0.75); color: #b09eff; }
+    .orb-wrap.speaking .orb-label { border-color: rgba(122, 210, 236, 0.85); color: #7ad2ec; }
+    .state-text { font-size: 14px; color: var(--muted); font-weight: 600; min-height: 22px; text-align: center; }
 
     .controls-row {
       display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; width: 100%;
@@ -214,11 +203,12 @@
 
   <main>
     <section class="card stage">
-      <div class="orb-wrap">
-        <div class="orb" id="orb" title="Pulsa para hablar (o barra espaciadora)">
-          <div class="orb-label" id="orbLabel">HABLAR</div>
+      <div class="orb-wrap" id="orbWrap">
+        <div class="orb" id="orb" role="button" tabindex="0" title="Pulsa para hablar (o barra espaciadora)">
+          <canvas id="orbCanvas" class="orb-canvas" width="268" height="268" aria-hidden="true"></canvas>
         </div>
-        <div class="state-text" id="stateText">Pulsa la esfera o activa Manos Libres para hablar con MyKOS-Bla</div>
+        <div class="orb-label" id="orbLabel">HABLAR</div>
+        <div class="state-text" id="stateText">Pulsa el orbe o activa Manos Libres para hablar con MyKOS-Bla</div>
       </div>
 
       <div class="controls-row">
@@ -290,8 +280,11 @@
     </aside>
   </main>
 
+<script src="/call-visual.js"></script>
 <script>
+const orbWrap = document.getElementById("orbWrap");
 const orb = document.getElementById("orb");
+const orbCanvas = document.getElementById("orbCanvas");
 const orbLabel = document.getElementById("orbLabel");
 const stateText = document.getElementById("stateText");
 const chatBox = document.getElementById("chatBox");
@@ -318,9 +311,19 @@ let speechActive = false;
 let lastSpeechTs = 0;
 let currentAudio = null;
 let voicesLoaded = false;
+let orbMode = "listening";
+let activeVoiceAnalyser = null;
 const pendingAlertsQueue = [];
 const seenAlertIds = new Set();
 let alertDraining = false;
+
+const orbVisual = window.MyKOSCallVisual ? window.MyKOSCallVisual.mount(orbCanvas, {
+  getMode: () => orbMode,
+  getMicAnalyser: () => analyser,
+  getVoiceAnalyser: () => activeVoiceAnalyser,
+  deriveMode: () => false,
+}) : null;
+if (orbVisual) orbVisual.start();
 
 voiceSelect.addEventListener("change", () => {
   try { localStorage.setItem("mykos_bla_voice", voiceSelect.value); } catch (e) {}
@@ -383,6 +386,8 @@ function populateVoices(voices) {
 
 function setOrbState(cls, label, msg) {
   orb.className = "orb" + (cls ? " " + cls : "");
+  orbWrap.className = "orb-wrap" + (cls ? " " + cls : "");
+  orbMode = cls === "listening" ? "hearing" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "listening"));
   orbLabel.textContent = label;
   stateText.textContent = msg;
 }
@@ -444,7 +449,7 @@ async function ensureMic() {
   sampleRate = audioCtx.sampleRate;
   const src = audioCtx.createMediaStreamSource(micStream);
   analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 512;
+  analyser.fftSize = 1024;
   src.connect(analyser);
 
   processor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -459,8 +464,6 @@ async function ensureMic() {
 
     if (isRecording && !isBusy) {
       pcmChunks.push(new Float32Array(ch));
-      const scale = 1 + Math.min(0.18, rms * 2.8);
-      orb.style.transform = `scale(${scale.toFixed(3)})`;
     } else if (handsFree && !isBusy) {
       // Escucha continua tipo Alexa: arranca cuando detecta voz (RMS > 0.022)
       if (!speechActive && rms > 0.022) {
@@ -470,12 +473,9 @@ async function ensureMic() {
         setOrbState("listening", "OYENDO", "Te escucho... haz una pausa al terminar.");
       } else if (speechActive) {
         pcmChunks.push(new Float32Array(ch));
-        const scale = 1 + Math.min(0.18, rms * 2.8);
-        orb.style.transform = `scale(${scale.toFixed(3)})`;
         if (rms > 0.015) lastSpeechTs = performance.now();
         if (performance.now() - lastSpeechTs > 1100) {
           speechActive = false;
-          orb.style.transform = "scale(1)";
           flushAudio();
         }
       }
@@ -497,7 +497,6 @@ async function flushAudio() {
 }
 
 let playbackCtx = null;
-let orbAnimId = null;
 
 function escHtml(s) {
   return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -510,18 +509,16 @@ async function playAudioB64(b64) {
       try { currentAudio.pause(); } catch (e) {}
       currentAudio = null;
     }
-    if (orbAnimId) { cancelAnimationFrame(orbAnimId); orbAnimId = null; }
+    activeVoiceAnalyser = null;
 
     const finish = () => {
-      if (orbAnimId) { cancelAnimationFrame(orbAnimId); orbAnimId = null; }
-      orb.style.transform = "scale(1)";
-      orb.style.boxShadow = "";
+      activeVoiceAnalyser = null;
       currentAudio = null;
       resolve();
     };
 
     try {
-      // Orbe reactivo en tiempo real a cada sílaba de la voz mediante Web Audio AnalyserNode
+      // Orbe MyKOS reactivo en tiempo real a las 72 bandas de frecuencia de la voz
       const binStr = atob(b64);
       const bytes = new Uint8Array(binStr.length);
       for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
@@ -531,29 +528,13 @@ async function playAudioB64(b64) {
       const src = playbackCtx.createBufferSource();
       src.buffer = audioBuf;
       const outAnalyser = playbackCtx.createAnalyser();
-      outAnalyser.fftSize = 256;
+      outAnalyser.fftSize = 1024;
       src.connect(outAnalyser);
       outAnalyser.connect(playbackCtx.destination);
 
-      const dataArr = new Uint8Array(outAnalyser.frequencyBinCount);
+      activeVoiceAnalyser = outAnalyser;
       setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
       currentAudio = { pause: () => { try { src.stop(); } catch (e) {} } };
-
-      const animateOrb = () => {
-        outAnalyser.getByteTimeDomainData(dataArr);
-        let sumSq = 0;
-        for (let i = 0; i < dataArr.length; i++) {
-          const v = (dataArr[i] - 128) / 128;
-          sumSq += v * v;
-        }
-        const rms = Math.sqrt(sumSq / dataArr.length);
-        const scale = 1 + Math.min(0.19, rms * 1.45);
-        const glow = Math.round(35 + Math.min(60, rms * 320));
-        orb.style.transform = `scale(${scale.toFixed(3)})`;
-        orb.style.boxShadow = `0 0 ${glow}px rgba(16, 185, 129, 0.72), inset 0 0 36px rgba(16, 185, 129, 0.35)`;
-        orbAnimId = requestAnimationFrame(animateOrb);
-      };
-      orbAnimId = requestAnimationFrame(animateOrb);
       src.onended = finish;
       src.start(0);
     } catch (e) {
@@ -598,8 +579,7 @@ async function sendVoiceBlob(blob) {
     appendMsg("bot", "Error de conexión local: " + err.message);
   } finally {
     isBusy = false;
-    orb.style.transform = "scale(1)";
-    setOrbState("", handsFree ? "ESCUCHA" : "HABLAR", handsFree ? "Manos libres activo: háblame cuando quieras" : "Pulsa la esfera para hablar");
+    setOrbState("", handsFree ? "ESCUCHA" : "HABLAR", handsFree ? "Manos libres activo: háblame cuando quieras" : "Pulsa el orbe para hablar");
     pollStatus();
     drainAlertsQueue();
   }
@@ -643,7 +623,6 @@ orb.addEventListener("click", async () => {
     setOrbState("listening", "PARAR", "Grabando... pulsa de nuevo al terminar.");
   } else {
     isRecording = false;
-    orb.style.transform = "scale(1)";
     await flushAudio();
   }
 });

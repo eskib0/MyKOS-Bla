@@ -97,6 +97,14 @@ class TestServerHardening(unittest.TestCase):
         self.assertIn(self.token.encode(), data)
         self.assertNotIn(b"__MYKOS_TOKEN__", data)
 
+    def test_call_visual_asset_served_and_guarded(self):
+        st, hdrs, data = self._req("GET", "/call-visual.js")
+        self.assertEqual(st, 200)
+        self.assertIn("javascript", (hdrs.get("Content-Type") or "").lower())
+        self.assertIn(b"MyKOSCallVisual", data)
+        st_bad, _, _ = self._req("GET", "/call-visual.js", {"Host": f"evil.com:{self.port}"})
+        self.assertEqual(st_bad, 403)
+
     def test_token_enforcement(self):
         # /api/memory requires token
         st, _, _ = self._req("GET", "/api/memory")
@@ -375,6 +383,8 @@ class TestUIConsistency(unittest.TestCase):
         self.assertIn("<b>${escHtml(t.label)}</b>", html)
         self.assertIn("📄 ${escHtml(f.name)}", html)
         self.assertIn("escHtml(e.message)", html)
+        self.assertIn("/call-visual.js", html)
+        self.assertIn("MyKOSCallVisual.mount", html)
         self.assertNotIn("25 voces", html)
         # Verify ACK happens AFTER playAudioB64 inside drainAlertsQueue
         m = re.search(r"async function drainAlertsQueue\(\).*?\n\}", html, re.S)

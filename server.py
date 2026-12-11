@@ -435,6 +435,10 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                 )
                 return self._send_bytes(html, "text/html; charset=utf-8", no_store=True)
 
+            if parsed.path == "/call-visual.js":
+                js = (WEB_DIR / "call-visual.js").read_bytes()
+                return self._send_bytes(js, "application/javascript; charset=utf-8", no_store=True)
+
             if parsed.path == "/api/memory":
                 if not self._guard(need_token=True):
                     return
