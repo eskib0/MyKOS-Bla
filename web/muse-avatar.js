@@ -58,6 +58,10 @@
         border-radius: 50%;
         pointer-events: none;
       }
+      .mykos-avatar-slot[data-avatar-shape="rounded"],
+      .mykos-avatar-slot[data-avatar-shape="rounded"] .mykos-avatar-media {
+        border-radius: 18px;
+      }
       .mykos-avatar-layer-idle {
         opacity: 1;
         z-index: 1;
@@ -81,7 +85,7 @@
       .mykos-avatar-slot[data-avatar-state="thinking"] .mykos-avatar-layer-working {
         opacity: 1;
       }
-      .mykos-avatar-slot[data-avatar-mode="talk"] .mykos-avatar-layer-working {
+      .mykos-avatar-slot[data-avatar-mode="talk"]:not([data-avatar-state="thinking"]) .mykos-avatar-layer-working {
         opacity: 0 !important;
       }
       .mykos-avatar-slot[data-avatar-state="speaking"] .mykos-avatar-layer-speaking {
@@ -144,6 +148,7 @@
 
     let reducedMotion = opts.forceReducedMotion || Boolean(reduceQuery && reduceQuery.matches);
     let currentState = "idle";
+    let isSuspended = false;
     let isHovered = false;
     let isPressed = false;
     let idlePlaying = false;
@@ -152,6 +157,7 @@
     const slot = document.createElement("span");
     slot.className = "mykos-avatar-slot";
     slot.setAttribute("data-avatar-mode", opts.mode);
+    slot.setAttribute("data-avatar-shape", options.shape || "circle");
     slot.setAttribute("data-avatar-state", currentState);
     if (options.size) {
       slot.style.setProperty("--mykos-avatar-size", typeof options.size === "number" ? `${options.size}px` : options.size);
@@ -187,8 +193,12 @@
       }
 
       if (opts.mode === "talk") {
-        // Dos posiciones animadas: escuchando (brazos cruzados en bucle) o hablando (gesticulando en bucle)
+        // Tres posiciones animadas: escuchando (brazos cruzados), pensando (tecleando) y hablando (gesticulando)
         idleVideo = makeVideo(opts.clips.idle, opts.poster, "mykos-avatar-layer-idle", {
+          loop: true,
+          preload: "auto",
+        });
+        workingVideo = makeVideo(opts.clips.working, opts.poster, "mykos-avatar-layer-working", {
           loop: true,
           preload: "auto",
         });
@@ -197,6 +207,7 @@
           preload: "auto",
         });
         slot.appendChild(idleVideo);
+        slot.appendChild(workingVideo);
         slot.appendChild(speakingVideo);
         idleVideo.addEventListener("canplay", () => syncPlayback());
         syncPlayback();
@@ -259,13 +270,31 @@
 
     function syncPlayback() {
       if (reducedMotion) return;
+      if (isSuspended) {
+        safePause(idleVideo);
+        safePause(workingVideo);
+        safePause(speakingVideo);
+        return;
+      }
 
       if (opts.mode === "talk") {
         if (currentState === "speaking") {
+          if (speakingVideo && speakingVideo.paused && speakingVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            speakingVideo.currentTime = 0;
+          }
           safePlay(speakingVideo);
+          safePause(workingVideo);
+          safePause(idleVideo);
+        } else if (currentState === "thinking") {
+          if (workingVideo && workingVideo.paused && workingVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            workingVideo.currentTime = 0;
+          }
+          safePlay(workingVideo);
+          safePause(speakingVideo);
           safePause(idleVideo);
         } else {
           safePause(speakingVideo);
+          safePause(workingVideo);
           safePlay(idleVideo);
         }
         return;
@@ -366,6 +395,14 @@
       getState: () => currentState,
       triggerIdle: () => triggerIdleClip(true),
       setReducedMotion,
+      pause() {
+        isSuspended = true;
+        syncPlayback();
+      },
+      resume() {
+        isSuspended = false;
+        syncPlayback();
+      },
       destroy() {
         safePause(idleVideo);
         safePause(workingVideo);

@@ -485,6 +485,10 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                 html = (WEB_DIR / "avatar-demo.html").read_bytes()
                 return self._send_bytes(html, "text/html; charset=utf-8", no_store=True)
 
+            if parsed.path in ("/avatar-window", "/avatar-window.html"):
+                html = (WEB_DIR / "avatar-window.html").read_bytes()
+                return self._send_bytes(html, "text/html; charset=utf-8", no_store=True)
+
             if parsed.path.startswith("/avatars/"):
                 fname = parsed.path[len("/avatars/"):]
                 if not fname or "/" in fname or "\\" in fname or ".." in fname:

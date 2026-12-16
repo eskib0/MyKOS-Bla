@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MyKOSito 2.0 · Avatar</title>
+  <style>
+    :root {
+      --bg: #04070e;
+      --bar: rgba(10, 16, 30, 0.92);
+      --border: rgba(56, 189, 248, 0.28);
+      --cyan: #00e5ff;
+      --green: #10b981;
+      --amber: #ecb870;
+      --violet: #b09eff;
+      --text: #eef4ff;
+      --muted: #8ea2c6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      background: radial-gradient(circle at 50% 45%, #0c172b 0%, #000000 72%);
+      cursor: pointer;
+    }
+    #avatarMount {
+      width: min(calc(100vw - 20px), calc(100vh - 64px));
+      height: min(calc(100vw - 20px), calc(100vh - 64px));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #avatarMount .mykos-avatar-slot {
+      width: 100%;
+      height: 100%;
+      box-shadow: 0 0 0 2px var(--border), 0 14px 36px rgba(0, 0, 0, 0.7);
+      transition: box-shadow 0.25s ease;
+    }
+    body.state-speaking #avatarMount .mykos-avatar-slot {
+      box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.85), 0 0 28px rgba(0, 229, 255, 0.28);
+    }
+    body.state-listening #avatarMount .mykos-avatar-slot {
+      box-shadow: 0 0 0 2px rgba(236, 184, 112, 0.85), 0 0 24px rgba(236, 184, 112, 0.22);
+    }
+    body.state-thinking #avatarMount .mykos-avatar-slot {
+      box-shadow: 0 0 0 2px rgba(176, 158, 255, 0.85), 0 0 24px rgba(176, 158, 255, 0.22);
+    }
+
+    .footer {
+      height: 44px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 14px;
+      background: var(--bar);
+      border-top: 1px solid rgba(35, 51, 84, 0.85);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+    }
+    body.state-speaking .dot { background: var(--cyan); box-shadow: 0 0 12px var(--cyan); }
+    body.state-listening .dot { background: var(--amber); box-shadow: 0 0 12px var(--amber); }
+    body.state-thinking .dot { background: var(--violet); box-shadow: 0 0 12px var(--violet); }
+    body.state-listening .status-pill { color: var(--amber); }
+    body.state-thinking .status-pill { color: var(--violet); }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid #233354;
+      background: #141e33;
+      color: var(--text);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    button:hover { border-color: var(--cyan); color: var(--cyan); }
+  </style>
+</head>
+<body class="state-idle">
+  <div class="stage" id="stage" title="Pulsa (o barra espaciadora) para hablar con MyKOS-Bla">
+    <div id="avatarMount"></div>
+  </div>
+  <div class="footer">
+    <div class="status-pill">
+      <span class="dot"></span>
+      <span id="statusLabel">ESCUCHANDO</span>
+    </div>
+    <div class="actions">
+      <button id="btnTalk" title="Hablar / parar micrófono en MyKOS-Bla">🎙️ Hablar</button>
+      <button id="btnDock" title="Cerrar esta ventana y volver al orbe en MyKOS-Bla">↩ Volver al orbe</button>
+    </div>
+  </div>
+
+  <script src="/muse-avatar.js"></script>
+  <script>
+    const statusLabel = document.getElementById("statusLabel");
+    const avatar = MyKOSMuseAvatar.mount(document.getElementById("avatarMount"), {
+      mode: "talk",
+      shape: "rounded",
+      size: "100%",
+    });
+
+    const channel = typeof BroadcastChannel !== "undefined"
+      ? new BroadcastChannel("mykos_bla_avatar_sync")
+      : null;
+
+    function applyState(state, label) {
+      const st = ["idle", "listening", "thinking", "speaking"].includes(state) ? state : "idle";
+      document.body.className = "state-" + st;
+      avatar.setState(st);
+      if (label) {
+        statusLabel.textContent = label;
+      } else {
+        statusLabel.textContent =
+          st === "speaking" ? "HABLANDO" :
+          st === "listening" ? "OYENDO" :
+          st === "thinking" ? "PENSANDO" : "ESCUCHANDO";
+      }
+    }
+
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data || {};
+        if (msg.type === "state") {
+          applyState(msg.state, msg.label);
+        } else if (msg.type === "close-window") {
+          window.close();
+        }
+      };
+      channel.postMessage({ type: "window-opened" });
+    }
+
+    function sendToggleMic() {
+      if (channel) channel.postMessage({ type: "toggle-mic" });
+    }
+
+    document.getElementById("stage").addEventListener("click", sendToggleMic);
+    document.getElementById("btnTalk").addEventListener("click", sendToggleMic);
+    document.getElementById("btnDock").addEventListener("click", () => window.close());
+    window.addEventListener("keydown", (ev) => {
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        sendToggleMic();
+      } else if (ev.code === "Escape") {
+        window.close();
+      }
+    });
+
+    let notifiedClose = false;
+    function notifyClosed() {
+      if (notifiedClose) return;
+      notifiedClose = true;
+      avatar.pause();
+      if (channel) channel.postMessage({ type: "window-closed" });
+    }
+    window.addEventListener("pagehide", notifyClosed);
+    window.addEventListener("beforeunload", notifyClosed);
+  </script>
+</body>
+</html>
