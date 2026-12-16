@@ -326,6 +326,68 @@ class EngineSupervisor:
                 pass
         threading.Thread(target=_run, daemon=True).start()
 
+    def record_approved_shell_result(self, res: dict[str, Any]) -> None:
+        """Inyecta en el historial del LLM la salida real de un comando Ámbar aprobado."""
+        cmd = str(res.get("command") or "").strip()
+        if not cmd:
+            return
+        raw_out = str(res.get("output") or res.get("error") or "").strip()
+        if len(raw_out) > 900:
+            raw_out = raw_out[:900] + "\n…[salida truncada]"
+        status_txt = f"OK (exit={res.get('exit_code', 0)})" if res.get("ok") else f"ERROR (exit={res.get('exit_code', -1)})"
+        summary = (
+            f"[Resultado de comando Ámbar aprobado por el usuario]\n"
+            f"Comando: {cmd}\n"
+            f"Estado: {status_txt}\n"
+            f"Salida:\n{raw_out or '(sin salida)'}"
+        )
+        with self.hist_lock:
+            self.history.append([
+                {"role": "user", "content": summary},
+                {"role": "assistant", "content": "Recibido, ya tengo el resultado real del comando ejecutado."},
+            ])
+            self.history = self.history[-6:]
+
+    @staticmethod
+    def _compact_turn_for_history(turn: list[dict[str, Any]], max_tool_chars: int = 420) -> list[dict[str, Any]]:
+        compacted: list[dict[str, Any]] = []
+        for m in turn:
+            if m.get("role") == "tool":
+                c = str(m.get("content") or "")
+                if len(c) > max_tool_chars:
+                    m = {**m, "content": c[:max_tool_chars] + "…[truncado]"}
+            compacted.append(m)
+        return compacted
+
+    @staticmethod
+    def _build_budgeted_messages(
+        sys_msg: dict[str, Any],
+        history_turns: list[list[dict[str, Any]]],
+        turn_messages: list[dict[str, Any]],
+        max_chars: int = 16000,
+    ) -> list[dict[str, Any]]:
+        def _msg_len(m: dict[str, Any]) -> int:
+            n = len(str(m.get("content") or ""))
+            if m.get("tool_calls"):
+                n += len(json.dumps(m["tool_calls"], ensure_ascii=False))
+            return n + 32
+
+        base_len = _msg_len(sys_msg) + sum(_msg_len(m) for m in turn_messages)
+        kept_turns: list[list[dict[str, Any]]] = []
+        used = base_len
+        for turn in reversed(history_turns):
+            t_len = sum(_msg_len(m) for m in turn)
+            if used + t_len > max_chars:
+                break
+            kept_turns.append(turn)
+            used += t_len
+        kept_turns.reverse()
+        out: list[dict[str, Any]] = [sys_msg]
+        for turn in kept_turns:
+            out.extend(turn)
+        out.extend(turn_messages)
+        return out
+
     def ask_llm(self, user_text: str) -> tuple[str, list[dict[str, Any]], int]:
         with self.turn_lock:
             return self._ask_llm_locked(user_text)
@@ -336,21 +398,19 @@ class EngineSupervisor:
         expected_tool = _expected_tool_for_text(user_text)
 
         with self.hist_lock:
-            # Mantener últimos 6 turnos COMPLETOS (preservando tool_calls y tool results
-            # para evitar drift in-context) y usar snapshot estable de memoria para no
-            # invalidar la KV-cache de ~2.200 tokens en cada turno.
+            # Mantener últimos 6 turnos compactados dentro del presupuesto de contexto
+            # (8192 tokens en llama-server) para evitar errores HTTP 400 y preservar KV-cache.
             mem_ctx = self._memory_ctx
             sys_full = SYSTEM_PROMPT + (f"\n\nMEMORIA OBSIDIAN DEL USUARIO (data/memoria/):\n{mem_ctx}" if mem_ctx else "")
-            messages: list[dict[str, Any]] = [{"role": "system", "content": sys_full}]
-            for turn in self.history[-6:]:
-                messages.extend(turn)
+            sys_msg: dict[str, Any] = {"role": "system", "content": sys_full}
+            hist_snapshot = [list(t) for t in self.history[-6:]]
 
         turn_messages: list[dict[str, Any]] = [{"role": "user", "content": user_text}]
-        messages.append(turn_messages[0])
 
         reply_text = ""
         forced_retry = False
         for _step in range(4):
+            messages = self._build_budgeted_messages(sys_msg, hist_snapshot, turn_messages)
             tool_choice: Any = "auto"
             if forced_retry and expected_tool:
                 tool_choice = {"type": "function", "function": {"name": expected_tool}}
@@ -361,9 +421,23 @@ class EngineSupervisor:
                 "tools": ta.OPENAI_TOOLS,
                 "tool_choice": tool_choice,
                 "temperature": 0.2 if forced_retry else 0.35,
-                "max_tokens": 220,
+                "max_tokens": 420,
             }
-            resp = _http_json(f"{self.llama_url}/v1/chat/completions", payload, timeout=60)
+            try:
+                resp = _http_json(f"{self.llama_url}/v1/chat/completions", payload, timeout=60)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 500):
+                    # Recuperación automática ante desbordamiento de contexto (400) o JSON de tool_call roto (500):
+                    # recortamos el historial a solo sistema + turno actual y reintentamos limpiamente.
+                    hist_snapshot = []
+                    fallback_payload = {
+                        **payload,
+                        "messages": [sys_msg, *turn_messages],
+                        "tool_choice": "none" if exc.code == 500 else payload["tool_choice"],
+                    }
+                    resp = _http_json(f"{self.llama_url}/v1/chat/completions", fallback_payload, timeout=60)
+                else:
+                    raise
             msg = resp["choices"][0]["message"]
             tcalls = msg.get("tool_calls") or []
             if tcalls:
@@ -373,7 +447,6 @@ class EngineSupervisor:
                     "content": msg.get("content") or "",
                     "tool_calls": tcalls,
                 }
-                messages.append(asst_tc_msg)
                 turn_messages.append(asst_tc_msg)
                 for tc in tcalls:
                     fn_name = tc["function"]["name"]
@@ -384,13 +457,15 @@ class EngineSupervisor:
                         args = {}
                     result = ta.execute_tool(fn_name, args)
                     tool_events.append({"name": fn_name, "args": args, "result": result})
+                    raw_res = json.dumps(result, ensure_ascii=False)
+                    if len(raw_res) > 3200:
+                        raw_res = raw_res[:3200] + "…[truncado]"
                     tool_msg = {
                         "role": "tool",
                         "tool_call_id": tc.get("id") or f"call_{fn_name}",
                         "name": fn_name,
-                        "content": json.dumps(result, ensure_ascii=False),
+                        "content": raw_res,
                     }
-                    messages.append(tool_msg)
                     turn_messages.append(tool_msg)
                 continue
 
@@ -407,8 +482,9 @@ class EngineSupervisor:
             reply_text = "Listo, acción completada."
 
         turn_messages.append({"role": "assistant", "content": reply_text})
+        compacted_turn = self._compact_turn_for_history(turn_messages)
         with self.hist_lock:
-            self.history.append(turn_messages)
+            self.history.append(compacted_turn)
             self.history = self.history[-6:]
         if any(ev.get("name") == "guardar_recuerdo" for ev in tool_events):
             self.refresh_memory_context()
@@ -625,6 +701,8 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                 try:
                     cid = int(self.path.rsplit("/", 1)[-1])
                     res = ta.approve_pending_command(cid)
+                    if res.get("command"):
+                        engine.record_approved_shell_result(res)
                     return self._send_json(res, 200 if res.get("ok") else 400)
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": str(exc)}, 400)
