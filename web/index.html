@@ -85,6 +85,19 @@
     .orb-canvas {
       width: min(268px, 64vw); height: auto; aspect-ratio: 1; display: block;
     }
+    .orb-avatar-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .orb-avatar-overlay .mykos-avatar-slot {
+      pointer-events: auto;
+      --mykos-avatar-size: min(116px, 28vw);
+    }
+    .orb-avatar-overlay.hidden { display: none; }
     .orb-label {
       font-size: 12px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
       padding: 4px 14px; border-radius: 999px;
@@ -217,6 +230,7 @@
       <div class="orb-wrap" id="orbWrap">
         <div class="orb" id="orb" role="button" tabindex="0" title="Pulsa para hablar (o barra espaciadora)">
           <canvas id="orbCanvas" class="orb-canvas" width="268" height="268" aria-hidden="true"></canvas>
+          <div id="orbAvatarOverlay" class="orb-avatar-overlay"></div>
         </div>
         <div class="orb-label" id="orbLabel">HABLAR</div>
         <div class="state-text" id="stateText">Pulsa el orbe o activa Manos Libres para hablar con MyKOS-Bla</div>
@@ -224,6 +238,7 @@
 
       <div class="controls-row">
         <button id="btnHandsFree">🎧 Manos Libres: OFF</button>
+        <button id="btnAvatarToggle" class="active-mode" title="Activa o desactiva el avatar de vídeo estilo Muse.ai dentro del orbe">🎭 Avatar: ON</button>
         <select id="voiceSelect" title="Voz TTS en español (24 voces nativas Phonon-40M-ES)">
           <option value="Iker" selected>Iker · España (M · cercano)</option>
         </select>
@@ -293,6 +308,7 @@
   </main>
 
 <script src="/call-visual.js"></script>
+<script src="/muse-avatar.js"></script>
 <script>
 const orbWrap = document.getElementById("orbWrap");
 const orb = document.getElementById("orb");
@@ -370,6 +386,30 @@ const orbVisual = window.MyKOSCallVisual ? window.MyKOSCallVisual.mount(orbCanva
 }) : null;
 if (orbVisual) orbVisual.start();
 
+const orbAvatarOverlay = document.getElementById("orbAvatarOverlay");
+const btnAvatarToggle = document.getElementById("btnAvatarToggle");
+let avatarEnabled = (() => {
+  try { return localStorage.getItem("mykos_bla_avatar") !== "off"; } catch (e) { return true; }
+})();
+const orbAvatar = (window.MyKOSMuseAvatar && orbAvatarOverlay)
+  ? window.MyKOSMuseAvatar.mount(orbAvatarOverlay, { mode: "talk" })
+  : null;
+
+function applyAvatarToggle() {
+  if (!orbAvatarOverlay || !btnAvatarToggle) return;
+  orbAvatarOverlay.classList.toggle("hidden", !avatarEnabled);
+  btnAvatarToggle.textContent = avatarEnabled ? "🎭 Avatar: ON" : "🔵 Orbe clásico";
+  btnAvatarToggle.classList.toggle("active-mode", avatarEnabled);
+}
+applyAvatarToggle();
+if (btnAvatarToggle) {
+  btnAvatarToggle.addEventListener("click", () => {
+    avatarEnabled = !avatarEnabled;
+    try { localStorage.setItem("mykos_bla_avatar", avatarEnabled ? "on" : "off"); } catch (e) {}
+    applyAvatarToggle();
+  });
+}
+
 voiceSelect.addEventListener("change", () => {
   try { localStorage.setItem("mykos_bla_voice", voiceSelect.value); } catch (e) {}
 });
@@ -433,6 +473,9 @@ function setOrbState(cls, label, msg) {
   orb.className = "orb" + (cls ? " " + cls : "");
   orbWrap.className = "orb-wrap" + (cls ? " " + cls : "");
   orbMode = cls === "listening" ? "hearing" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "listening"));
+  if (orbAvatar) {
+    orbAvatar.setState(cls === "listening" ? "listening" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "idle")));
+  }
   orbLabel.textContent = label;
   stateText.textContent = msg;
 }

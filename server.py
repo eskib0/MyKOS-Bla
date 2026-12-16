@@ -477,6 +477,34 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                 js = (WEB_DIR / "call-visual.js").read_bytes()
                 return self._send_bytes(js, "application/javascript; charset=utf-8", no_store=True)
 
+            if parsed.path == "/muse-avatar.js":
+                js = (WEB_DIR / "muse-avatar.js").read_bytes()
+                return self._send_bytes(js, "application/javascript; charset=utf-8", no_store=True)
+
+            if parsed.path in ("/avatar-demo", "/avatar-demo.html"):
+                html = (WEB_DIR / "avatar-demo.html").read_bytes()
+                return self._send_bytes(html, "text/html; charset=utf-8", no_store=True)
+
+            if parsed.path.startswith("/avatars/"):
+                fname = parsed.path[len("/avatars/"):]
+                if not fname or "/" in fname or "\\" in fname or ".." in fname:
+                    return self._send_json({"error": "Not found"}, 404)
+                avatars_dir = (WEB_DIR / "avatars").resolve()
+                target = (avatars_dir / fname).resolve()
+                if target.parent != avatars_dir or not target.is_file():
+                    return self._send_json({"error": "Not found"}, 404)
+                mime_map = {
+                    ".mp4": "video/mp4",
+                    ".webm": "video/webm",
+                    ".webp": "image/webp",
+                    ".png": "image/png",
+                }
+                ctype = mime_map.get(target.suffix.lower())
+                if not ctype:
+                    return self._send_json({"error": "Unsupported media type"}, 415)
+                data = target.read_bytes()
+                return self._send_bytes(data, ctype, no_store=True)
+
             if parsed.path == "/api/memory":
                 if not self._guard(need_token=True):
                     return

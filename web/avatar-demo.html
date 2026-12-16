@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MyKOS-Bla · Demo Avatar estilo Muse.ai</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f1626;
+      --panel-2: #141e33;
+      --border: #233354;
+      --cyan: #00e5ff;
+      --green: #10b981;
+      --violet: #b09eff;
+      --amber: #ecb870;
+      --text: #eef4ff;
+      --muted: #8ea2c6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at 25% 15%, #0e1d36 0%, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 28px 20px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+    header {
+      width: 100%;
+      max-width: 1060px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-block;
+      background: linear-gradient(135deg, var(--cyan), var(--green));
+      color: #06101c;
+      font-weight: 800;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+    h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .back-link {
+      color: var(--cyan);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 700;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      padding: 8px 14px;
+      border-radius: 999px;
+    }
+    .back-link:hover { border-color: var(--cyan); }
+
+    .grid {
+      width: 100%;
+      max-width: 1060px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--cyan);
+    }
+
+    /* Demo 1: Réplica exacta del titular rebus de muse.ai */
+    .rebus-stage {
+      min-height: 220px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px 18px;
+      text-align: center;
+    }
+    .rebus-headline {
+      font-size: clamp(28px, 4.4vw, 44px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.25;
+    }
+    .rebus-inline-slot {
+      display: inline-block;
+      vertical-align: middle;
+      margin: 0 0.14em;
+      transform: translateY(-2px);
+    }
+
+    /* Demo 2: Integración con el anillo de 72 barras de MyKOS-Bla */
+    .assistant-stage {
+      min-height: 270px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .orb-combo {
+      position: relative;
+      width: 240px;
+      height: 240px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .orb-combo canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .orb-combo-avatar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    button {
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active {
+      background: rgba(0, 229, 255, 0.16);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--muted);
+      background: #060a13;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      max-height: 110px;
+      overflow-y: auto;
+      line-height: 1.5;
+    }
+    .hint {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #a5f3fc;
+      background: rgba(0, 229, 255, 0.08);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <span class="badge">100% LOCAL · MP4 H.264 DUAL-VIDEO</span>
+      <h1>Demo Avatar estilo Muse.ai para MyKOS-Bla</h1>
+      <p class="sub">Sin WebGL ni motores pesados: clips H.264 de 320×320 (~26–70 KB) con crossfade CSS y fallback WebP.</p>
+    </div>
+    <a class="back-link" href="/">← Volver a MyKOS-Bla</a>
+  </header>
+
+  <div class="grid">
+    <!-- Tarjeta 1: Réplica Muse.ai -->
+    <section class="card">
+      <div class="card-title">1. Réplica exacta de Muse.ai (Rebus inline)</div>
+      <div class="rebus-stage">
+        <div class="rebus-headline">
+          MyKOS<span id="rebusMount" class="rebus-inline-slot"></span>, IA local<br />que lo hace por ti
+        </div>
+        <p class="hint">
+          Pasa el ratón por encima (o mantén pulsado 0.4 s en táctil) para cruzar a <code>avatar_working.mp4</code>.
+          Al mover el ratón tras 10 s de cooldown, se dispara <code>avatar_idle.mp4</code>.
+        </p>
+      </div>
+      <div class="controls">
+        <button id="btnTriggerIdle">▶ Disparar clip idle</button>
+        <button id="btnReduced">♿ Reduced Motion: OFF</button>
+      </div>
+      <div class="log-box" id="rebusLog">Esperando interacción...</div>
+    </section>
+
+    <!-- Tarjeta 2: Integración MyKOS-Bla -->
+    <section class="card">
+      <div class="card-title">2. Integración en el Orbe de MyKOS-Bla</div>
+      <div class="assistant-stage">
+        <div class="orb-combo" id="orbCombo" title="Pasa el ratón o cambia el estado abajo">
+          <canvas id="demoCanvas" width="240" height="240"></canvas>
+          <div id="assistantMount" class="orb-combo-avatar"></div>
+        </div>
+        <p class="hint">
+          El avatar vive en el centro del anillo de 72 barras de <code>call-visual.js</code> y cambia de vídeo según el estado real del asistente.
+        </p>
+      </div>
+      <div class="controls" id="stateButtons">
+        <button data-state="idle" class="active">⏸️ Parado</button>
+        <button data-state="speaking">🔊 Hablando</button>
+      </div>
+      <div class="hint">
+        Para usar tus propios clips de ComfyUI / Wan 2.1 / LivePortrait, solo reemplaza los archivos en
+        <code>web/avatars/avatar_idle.mp4</code>, <code>avatar_working.mp4</code>, <code>avatar_speaking.mp4</code> y <code>avatar_poster.webp</code>.
+      </div>
+    </section>
+  </div>
+
+  <script src="/call-visual.js"></script>
+  <script src="/muse-avatar.js"></script>
+  <script>
+    const rebusLog = document.getElementById("rebusLog");
+    function addLog(msg) {
+      const ts = new Date().toLocaleTimeString();
+      const line = document.createElement("div");
+      line.textContent = `[${ts}] ${msg}`;
+      rebusLog.prepend(line);
+      while (rebusLog.children.length > 12) rebusLog.lastChild.remove();
+    }
+
+    // 1. Montaje estilo muse.ai
+    const rebusAvatar = MyKOSMuseAvatar.mount(document.getElementById("rebusMount"), {
+      mode: "rebus",
+      size: "1.1em",
+      cooldownMs: 10000,
+      onEvent: (ev) => addLog(`${ev.type}${ev.state ? " (" + ev.state + ")" : ""}`),
+    });
+
+    let reducedOn = false;
+    document.getElementById("btnTriggerIdle").addEventListener("click", () => rebusAvatar.triggerIdle());
+    document.getElementById("btnReduced").addEventListener("click", (e) => {
+      reducedOn = !reducedOn;
+      rebusAvatar.setReducedMotion(reducedOn);
+      assistantAvatar.setReducedMotion(reducedOn);
+      e.target.textContent = `♿ Reduced Motion: ${reducedOn ? "ON" : "OFF"}`;
+      e.target.classList.toggle("active", reducedOn);
+    });
+
+    // 2. Montaje integrado en el anillo de MyKOS-Bla
+    let demoMode = "listening";
+    const visual = MyKOSCallVisual.mount(document.getElementById("demoCanvas"), {
+      getMode: () => demoMode,
+      getMicAnalyser: () => null,
+      getVoiceAnalyser: () => null,
+      deriveMode: () => false,
+    });
+    visual.start();
+
+    const assistantAvatar = MyKOSMuseAvatar.mount(document.getElementById("assistantMount"), {
+      mode: "talk",
+      size: 106,
+    });
+
+    const stateButtons = document.querySelectorAll("#stateButtons button");
+    stateButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const st = btn.dataset.state;
+        stateButtons.forEach((b) => b.classList.toggle("active", b === btn));
+        assistantAvatar.setState(st);
+        demoMode = st === "listening" ? "hearing" : (st === "thinking" ? "thinking" : (st === "speaking" ? "speaking" : "listening"));
+      });
+    });
+  </script>
+</body>
+</html>
