@@ -829,13 +829,13 @@ OPENAI_TOOLS = [
         "function": {
             "name": "leer_web",
             "description": (
-                "Lee el texto principal de una URL pública (http/https) en modo SOLO LECTURA y con escudo anti-SSRF. "
-                "Úsala cuando el usuario quiera profundizar en una noticia o enlace concreto obtenido con buscar_web."
+                "Lee el texto principal de una noticia o página pública en modo SOLO LECTURA y con escudo anti-SSRF. "
+                "Úsala cuando el usuario quiera profundizar en una noticia obtenida con buscar_web: pasa directamente el id numérico ('1', '2', '3'...) devuelto por buscar_web."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "URL pública https:// o http:// a leer."},
+                    "url": {"type": "string", "description": "ID numérico de resultado de buscar_web (ej. '1', '2', '3') o URL pública https:// a leer."},
                 },
                 "required": ["url"],
             },
@@ -1163,6 +1163,55 @@ def _search_brave_api(query: str, tipo: str, max_results: int, api_key: str) -> 
     return out
 
 
+_LAST_WEB_RESULTS: dict[str, dict[str, str]] = {}
+
+
+def _extract_bing_target_url(raw_link: str) -> str:
+    try:
+        parsed = urllib.parse.urlparse(raw_link)
+        qs = urllib.parse.parse_qs(parsed.query)
+        target = (qs.get("url") or [""])[0].strip()
+        if target.startswith(("http://", "https://")):
+            return target
+    except Exception:
+        pass
+    return raw_link
+
+
+def _search_bing_news_rss(query: str, max_results: int = 5, lang: str = "es") -> list[dict[str, Any]]:
+    mkt = "es-ES" if lang == "es" else "en-US"
+    params = {"q": query, "format": "rss", "mkt": mkt}
+    url = "https://www.bing.com/news/search?" + urllib.parse.urlencode(params)
+    body, _, _ = _safe_http_get(url, timeout=6.0)
+    xml_text = body.decode("utf-8", errors="ignore")
+    if "<!ENTITY" in xml_text.upper() or "<!DOCTYPE" in xml_text.upper():
+        raise ValueError("Respuesta XML bloqueada por contener declaraciones DTD/ENTITY.")
+    root = ET.fromstring(xml_text)
+    out: list[dict[str, Any]] = []
+    for item in root.findall("./channel/item")[:max_results]:
+        title = (item.findtext("title") or "").strip()
+        raw_link = (item.findtext("link") or "").strip()
+        link = _extract_bing_target_url(raw_link)
+        pub_date = (item.findtext("pubDate") or "").strip()
+        source = ""
+        for ch in item:
+            if ch.tag.endswith("Source") and ch.text:
+                source = ch.text.strip()
+                break
+        if not source and link:
+            source = urllib.parse.urlparse(link).netloc.replace("www.", "")
+        desc = _strip_html_snippet(item.findtext("description") or "", 220)
+        if title and link:
+            out.append({
+                "fuente": source or "Bing News",
+                "titulo": title[:180],
+                "resumen": desc,
+                "url": link,
+                "fecha": pub_date,
+            })
+    return out
+
+
 def _search_google_news_rss(query: str, max_results: int = 5, lang: str = "es") -> list[dict[str, Any]]:
     if lang == "es":
         params = {"q": query, "hl": "es", "gl": "ES", "ceid": "ES:es"}
@@ -1282,6 +1331,17 @@ def web_search(consulta: str, tipo: str = "auto", max_resultados: int = 5) -> di
     if not results:
         if is_news:
             try:
+                bn = _search_bing_news_rss(q, max_results=max_resultados, lang="es")
+                if not bn:
+                    bn = _search_bing_news_rss(q, max_results=max_resultados, lang="en")
+                if bn:
+                    results.extend(bn)
+                    providers_used.append("Bing News RSS")
+            except Exception as exc:
+                errors.append(f"Bing News: {exc}")
+
+        if not results and is_news:
+            try:
                 gn = _search_google_news_rss(q, max_results=max_resultados, lang="es")
                 if not gn:
                     gn = _search_google_news_rss(q, max_results=max_resultados, lang="en")
@@ -1311,6 +1371,14 @@ def web_search(consulta: str, tipo: str = "auto", max_resultados: int = 5) -> di
 
         if not results and not is_news:
             try:
+                bn = _search_bing_news_rss(q, max_results=max_resultados, lang="es")
+                if bn:
+                    results.extend(bn)
+                    providers_used.append("Bing News RSS")
+            except Exception as exc:
+                errors.append(f"Bing News: {exc}")
+        if not results and not is_news:
+            try:
                 gn = _search_google_news_rss(q, max_results=max_resultados, lang="es")
                 if gn:
                     results.extend(gn)
@@ -1319,6 +1387,32 @@ def web_search(consulta: str, tipo: str = "auto", max_resultados: int = 5) -> di
                 errors.append(f"Google News: {exc}")
 
     results = results[:max_resultados]
+    # Guardar URLs reales en mapa corto por ID ('1', '2'...) para que el LLM nunca copie URLs base64 de 500+ chars
+    global _LAST_WEB_RESULTS
+    new_cache: dict[str, dict[str, str]] = {}
+    compact_results: list[dict[str, Any]] = []
+    for idx, item in enumerate(results, 1):
+        rid = str(idx)
+        real_url = str(item.get("url") or "").strip()
+        new_cache[rid] = {
+            "url": real_url,
+            "titulo": str(item.get("titulo") or ""),
+            "fuente": str(item.get("fuente") or ""),
+            "resumen": str(item.get("resumen") or ""),
+        }
+        entry: dict[str, Any] = {
+            "id": rid,
+            "fuente": item.get("fuente", ""),
+            "titulo": item.get("titulo", ""),
+            "resumen": item.get("resumen", ""),
+            "fecha": item.get("fecha", ""),
+        }
+        if real_url and len(real_url) <= 120:
+            entry["url"] = real_url
+        compact_results.append(entry)
+    if new_cache:
+        _LAST_WEB_RESULTS = new_cache
+
     _audit_shell(
         "green",
         f"buscar_web [{mode}]: {q}",
@@ -1337,8 +1431,20 @@ def web_search(consulta: str, tipo: str = "auto", max_resultados: int = 5) -> di
         "consulta": q,
         "proveedores": providers_used,
         "aviso_seguridad": _WEB_SECURITY_NOTICE,
-        "resultados": results,
+        "nota_lectura": "Para leer una noticia en detalle, llama a leer_web pasando su id numérico (ej. url='1' o url='2').",
+        "resultados": compact_results,
     }
+
+
+def _resolve_web_ref(raw_url: str) -> str:
+    s = (raw_url or "").strip()
+    m = re.match(r"^(?:ref:|#|id:|noticia\s*)?(\d{1,2})$", s, re.I)
+    if m:
+        rid = m.group(1)
+        hit = _LAST_WEB_RESULTS.get(rid)
+        if hit and hit.get("url"):
+            return hit["url"]
+    return s
 
 
 def web_read_page(url: str, max_chars: int = 2800) -> dict[str, Any]:
@@ -1348,7 +1454,12 @@ def web_read_page(url: str, max_chars: int = 2800) -> dict[str, Any]:
             "offline": True,
             "error": "Modo 100% Offline activo. Activa el botón 🌐 Web en pantalla para leer páginas.",
         }
-    raw_url = (url or "").strip()
+    raw_ref = (url or "").strip()
+    raw_url = _resolve_web_ref(raw_ref)
+    cached_hit = None
+    m_ref = re.match(r"^(?:ref:|#|id:|noticia\s*)?(\d{1,2})$", raw_ref, re.I)
+    if m_ref:
+        cached_hit = _LAST_WEB_RESULTS.get(m_ref.group(1))
     try:
         body, ctype, final_url = _safe_http_get(raw_url, max_bytes=_WEB_MAX_BYTES, timeout=6.0)
     except Exception as exc:
@@ -1365,6 +1476,12 @@ def web_read_page(url: str, max_chars: int = 2800) -> dict[str, Any]:
         parser.feed(decoded)
         title = parser.get_title()
         text = parser.get_text(max_chars=max_chars)
+        if len(text) < 80:
+            m_desc = re.search(r'<meta[^>]+(?:name|property)=["\'](?:description|og:description)["\'][^>]+content=["\']([^"\']+)["\']', decoded, re.I)
+            if m_desc:
+                text = html.unescape(m_desc.group(1)).strip()
+            elif cached_hit and cached_hit.get("resumen"):
+                text = cached_hit["resumen"]
     else:
         title = urllib.parse.urlparse(final_url).netloc
         text = re.sub(r"\s+", " ", decoded).strip()[:max_chars]

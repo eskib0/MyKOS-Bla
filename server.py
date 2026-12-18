@@ -349,7 +349,7 @@ class EngineSupervisor:
             self.history = self.history[-6:]
 
     @staticmethod
-    def _compact_turn_for_history(turn: list[dict[str, Any]], max_tool_chars: int = 420) -> list[dict[str, Any]]:
+    def _compact_turn_for_history(turn: list[dict[str, Any]], max_tool_chars: int = 900) -> list[dict[str, Any]]:
         compacted: list[dict[str, Any]] = []
         for m in turn:
             if m.get("role") == "tool":
