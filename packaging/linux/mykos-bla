@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/opt/mykos-bla"
+if [[ ! -f "$APP_DIR/server.py" ]]; then
+    SCRIPT_REAL="$(readlink -f "${BASH_SOURCE[0]}")"
+    APP_DIR="$(cd "$(dirname "$SCRIPT_REAL")/../.." && pwd)"
+fi
+
+export MYKOS_BLA_HOME="${MYKOS_BLA_HOME:-$HOME/.local/share/mykos-bla}"
+PORT="${MYKOS_BLA_PORT:-8795}"
+URL="http://127.0.0.1:${PORT}/"
+DATA_DIR="$MYKOS_BLA_HOME/data"
+LOG_FILE="$DATA_DIR/desktop_launcher.log"
+PID_FILE="$DATA_DIR/server.pid"
+mkdir -p "$DATA_DIR"
+chmod 700 "$DATA_DIR" 2>/dev/null || true
+
+notify_user() {
+    local urgency="${1:-normal}"
+    local msg="$2"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u "$urgency" -i mykos-bla "MyKOS-Bla" "$msg" 2>/dev/null || true
+    fi
+}
+
+is_running() {
+    curl -sf --max-time 2 "${URL}api/health" | grep -q '"mykos-bla"'
+}
+
+is_mykos_pid() {
+    local pid="$1"
+    [[ -n "$pid" && "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/cmdline" ]] || return 1
+    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q "server\.py"
+}
+
+open_in_terminal() {
+    local cmd="$1"
+    for term in gnome-terminal konsole xfce4-terminal mate-terminal kitty alacritty x-terminal-emulator xterm; do
+        if command -v "$term" >/dev/null 2>&1; then
+            case "$term" in
+                gnome-terminal) exec "$term" -- bash -lc "$cmd" ;;
+                konsole|kitty|alacritty|xterm|x-terminal-emulator) exec "$term" -e bash -lc "$cmd" ;;
+                xfce4-terminal|mate-terminal) exec "$term" -e "bash -lc '$cmd'" ;;
+            esac
+        fi
+    done
+    return 1
+}
+
+cmd_stop() {
+    if [[ -f "$PID_FILE" ]]; then
+        PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+        if is_mykos_pid "$PID"; then
+            kill "$PID" 2>/dev/null || true
+            for _ in $(seq 1 15); do
+                kill -0 "$PID" 2>/dev/null || break
+                sleep 0.2
+            done
+        fi
+        rm -f "$PID_FILE"
+    fi
+    notify_user normal "🛑 MyKOS-Bla apagado · VRAM de la GPU liberada"
+    echo "🛑 MyKOS-Bla detenido y VRAM liberada."
+}
+
+cmd_start() {
+    if is_running; then
+        echo "✅ MyKOS-Bla ya está activo en $URL"
+        return 0
+    fi
+    if ! python3 "$APP_DIR/bootstrap.py" --check >/dev/null 2>&1; then
+        if [[ ! -t 1 ]] && [[ "${1:-}" != "--in-term" ]]; then
+            notify_user normal "⬇️ Primera ejecución: abriendo asistente de descarga verificada por SHA-256..."
+            open_in_terminal "'$0' --bootstrap-and-open" && exit 0
+        fi
+        echo "============================================================"
+        echo "  🎙️ MyKOS-Bla · Configuración Inicial 100% Local"
+        echo "  Descargando motores y modelos verificados por SHA-256..."
+        echo "============================================================"
+        python3 "$APP_DIR/bootstrap.py"
+    fi
+
+    notify_user normal "🎙️ Arrancando MyKOS-Bla (auto-apagado GPU activo al cerrar ventana)..."
+    nohup python3 "$APP_DIR/server.py" --port "$PORT" --speech-device Vulkan0 --auto-shutdown-idle 8 >"$LOG_FILE" 2>&1 &
+
+    for _ in $(seq 1 60); do
+        if is_running; then
+            echo "✅ MyKOS-Bla listo en $URL"
+            return 0
+        fi
+        sleep 1
+    done
+
+    notify_user critical "⚠️ MyKOS-Bla tardó demasiado en arrancar. Revisa $LOG_FILE"
+    echo "⚠️ Tiempo agotado esperando a MyKOS-Bla. Revisa $LOG_FILE" >&2
+    return 1
+}
+
+ACTION="${1:-open}"
+case "$ACTION" in
+    open)
+        if ! is_running; then
+            cmd_start
+        fi
+        if command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "$URL" >/dev/null 2>&1 &
+        fi
+        ;;
+    --bootstrap-and-open)
+        cmd_start --in-term
+        if command -v xdg-open >/dev/null 2>&1; then
+            xdg-open "$URL" >/dev/null 2>&1 &
+        fi
+        sleep 1
+        ;;
+    start)
+        cmd_start
+        ;;
+    stop|--stop)
+        cmd_stop
+        ;;
+    restart)
+        cmd_stop
+        sleep 0.5
+        cmd_start
+        ;;
+    status)
+        if is_running; then
+            echo "🟢 MyKOS-Bla ACTIVO en $URL (datos: $MYKOS_BLA_HOME)"
+        else
+            echo "⚪ MyKOS-Bla DETENIDO (datos: $MYKOS_BLA_HOME)"
+        fi
+        ;;
+    vault)
+        mkdir -p "$DATA_DIR/memoria"
+        xdg-open "$DATA_DIR/memoria" >/dev/null 2>&1 &
+        ;;
+    bootstrap)
+        python3 "$APP_DIR/bootstrap.py"
+        ;;
+    *)
+        echo "Uso: mykos-bla [open|start|stop|restart|status|vault|bootstrap]"
+        exit 1
+        ;;
+esac

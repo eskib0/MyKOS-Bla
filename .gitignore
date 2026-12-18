@@ -1,6 +1,10 @@
 bin/
 models/
 data/
+runtime/
+dist/
+packaging/staging/
+packaging/windows/build/
 __pycache__/
 *.pyc
 *.log

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import sys
 import threading
 import time
 import wave
@@ -67,10 +68,18 @@ def pcm_float_to_wav(samples: np.ndarray, sample_rate: int) -> bytes:
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8798)
     args = parser.parse_args()
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("Por seguridad, Phonon-40M-ES solo puede escuchar en loopback (127.0.0.1 / localhost / ::1).")
 
     t0 = time.time()
     tts = ptts.TTS("hf://ldenoue/phonon-40m-es", lang="es", device="cpu")
@@ -82,15 +91,29 @@ def main() -> None:
         def log_message(self, fmt, *a):
             pass
 
+        def _guard_loopback(self) -> bool:
+            port = self.server.server_address[1]
+            if (self.headers.get("Host") or "") not in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"):
+                self._send_json({"ok": False, "error": "Host no permitido"}, 403)
+                return False
+            origin = self.headers.get("Origin")
+            if origin and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                self._send_json({"ok": False, "error": "Origin no permitido"}, 403)
+                return False
+            return True
+
         def _send_json(self, obj, status=200):
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self):
+            if not self._guard_loopback():
+                return
             if self.path == "/health":
                 return self._send_json({"ok": True, "engine": "phonon-40m-es", "device": "cpu", "sample_rate": sr})
             if self.path == "/voices":
@@ -98,13 +121,20 @@ def main() -> None:
             return self._send_json({"error": "Not found"}, 404)
 
         def do_POST(self):
+            if not self._guard_loopback():
+                return
             if self.path != "/v1/audio/speech":
                 return self._send_json({"error": "Not found"}, 404)
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send_json({"ok": False, "error": "Content-Length inválido"}, 400)
+            if length < 0 or length > 16384:
+                return self._send_json({"ok": False, "error": "Cuerpo demasiado grande (máx. 16 KiB)"}, 413 if length > 16384 else 400)
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8"))
-                text = str(body.get("input") or "").strip()
+                text = str(body.get("input") or "").strip()[:1800]
                 voice = str(body.get("voice") or "Iker").strip()
                 if voice not in VALID_VOICE_IDS:
                     voice = "Iker"

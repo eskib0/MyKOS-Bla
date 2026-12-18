@@ -23,10 +23,26 @@ from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parent
-BIN_DIR = ROOT / "bin"
+
+
+def resolve_state_dir() -> Path:
+    custom = os.environ.get("MYKOS_BLA_HOME", "").strip()
+    if custom:
+        return Path(custom).expanduser().resolve()
+    if os.access(ROOT, os.W_OK):
+        return ROOT
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return (base / "MyKOS-Bla").resolve()
+    base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    return (base / "mykos-bla").resolve()
+
+
+STATE_DIR = resolve_state_dir()
+BIN_DIR = STATE_DIR / "bin"
 LLAMA_DIR = BIN_DIR / "llama"
 SPEECH_DIR = BIN_DIR / "speech"
-MODELS_DIR = ROOT / "models"
+MODELS_DIR = STATE_DIR / "models"
 
 USER_AGENT = "MyKOS-Bla-Bootstrap/1.0"
 
@@ -168,13 +184,46 @@ def _extract_archive(archive: Path, dst_dir: Path) -> None:
 
 def _make_executable(path: Path) -> None:
     if platform.system() != "Windows" and path.exists():
-        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        path.chmod(0o755)
+
+
+def _configure_stdio_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def _find_nvidia_smi() -> Optional[str]:
+    found = shutil.which("nvidia-smi")
+    if found:
+        return found
+    if platform.system() == "Windows":
+        for cand in (
+            Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+        ):
+            if cand.exists():
+                return str(cand)
+    return None
+
+
+def _bin_env_for_dir(bin_dir: Path) -> dict:
+    env: dict[str, str] = {}
+    sys_name = platform.system()
+    if sys_name == "Linux":
+        env["LD_LIBRARY_PATH"] = f"{bin_dir}:{os.environ.get('LD_LIBRARY_PATH', '')}".rstrip(":")
+    elif sys_name == "Windows":
+        env["PATH"] = f"{bin_dir};{os.environ.get('PATH', '')}".rstrip(";")
+    return env
 
 
 def detect_hardware() -> dict:
     sys_name = platform.system().lower()
     arch = platform.machine().lower()
-    has_nvidia = shutil.which("nvidia-smi") is not None
+    has_nvidia = _find_nvidia_smi() is not None
     has_vulkan = False
     if sys_name == "linux":
         has_vulkan = any(
@@ -209,27 +258,26 @@ def find_existing_llama_server(prefer_portable: bool = False) -> Optional[tuple[
     exe_names = ("llama-server.exe",) if platform.system() == "Windows" else ("llama-server",)
     portable = _find_in_tree(LLAMA_DIR, exe_names)
     if portable:
-        env = {}
-        if platform.system() == "Linux":
-            env["LD_LIBRARY_PATH"] = f"{portable.parent}:{os.environ.get('LD_LIBRARY_PATH', '')}".rstrip(":")
-        return portable, env
+        return portable, _bin_env_for_dir(portable.parent)
 
     if prefer_portable:
         return None
 
-    # Ruta conocida de Ollama con backends CUDA v13 + Zen4 (probada con Qwen 4)
-    ollama_llama = Path("/usr/local/lib/ollama/llama-server")
-    if ollama_llama.exists():
-        cuda_so = Path("/usr/local/lib/ollama/cuda_v13/libggml-cuda.so")
-        env = {}
-        if cuda_so.exists():
-            env["GGML_BACKEND_PATH"] = str(cuda_so)
-            env["LD_LIBRARY_PATH"] = "/usr/local/lib/ollama/cuda_v13:/usr/local/lib/ollama"
-        return ollama_llama, env
+    # Ruta conocida de Ollama en Linux con backends CUDA v13 + Zen4 (probada con Qwen 4)
+    if platform.system() == "Linux":
+        ollama_llama = Path("/usr/local/lib/ollama/llama-server")
+        if ollama_llama.exists():
+            cuda_so = Path("/usr/local/lib/ollama/cuda_v13/libggml-cuda.so")
+            env = {}
+            if cuda_so.exists():
+                env["GGML_BACKEND_PATH"] = str(cuda_so)
+                env["LD_LIBRARY_PATH"] = "/usr/local/lib/ollama/cuda_v13:/usr/local/lib/ollama"
+            return ollama_llama, env
 
     which_srv = shutil.which("llama-server")
     if which_srv:
-        return Path(which_srv), {}
+        p = Path(which_srv)
+        return p, _bin_env_for_dir(p.parent)
     return None
 
 
@@ -274,9 +322,7 @@ def ensure_llama_server(prefer_portable: bool = False) -> tuple[Path, dict]:
     if not srv:
         raise RuntimeError("Se extrajo llama.cpp pero no se encontró el binario llama-server.")
     _make_executable(srv)
-    env = {}
-    if hw["os"] == "linux":
-        env["LD_LIBRARY_PATH"] = f"{srv.parent}:{os.environ.get('LD_LIBRARY_PATH', '')}".rstrip(":")
+    env = _bin_env_for_dir(srv.parent)
     print(f"✅ llama.cpp {tag} instalado de forma portable en {srv}", flush=True)
     return srv, env
 
@@ -337,9 +383,11 @@ def ensure_speech(prefer_portable: bool = False) -> Path:
 
 def ensure_speech_models(speech_bin: Path) -> None:
     """Asegura que silero-vad, qwen3-asr-0.6b y qwen3-tts-0.6b estén descargados."""
+    env = os.environ.copy()
+    env.update(_bin_env_for_dir(speech_bin.parent))
     for model_id in ("silero-vad", "qwen3-asr-0.6b", "qwen3-tts-0.6b"):
         print(f"🔊 Verificando modelo de voz '{model_id}'...", flush=True)
-        subprocess.run([str(speech_bin), "pull", model_id], check=True)
+        subprocess.run([str(speech_bin), "pull", model_id], env=env, check=True)
 
 
 def resolve_llm_model(explicit_path: Optional[str] = None) -> tuple[Path, list[str]]:
@@ -368,23 +416,90 @@ def resolve_llm_model(explicit_path: Optional[str] = None) -> tuple[Path, list[s
     return dst, list(compact["extra_args"])
 
 
+def has_local_llm_model(explicit_path: Optional[str] = None) -> bool:
+    if explicit_path:
+        return Path(explicit_path).expanduser().exists()
+    for cand in MODEL_PRESETS["qwen4-35b-a3b"]["local_candidates"]:
+        if cand.exists():
+            return True
+    if MODELS_DIR.exists() and any(MODELS_DIR.glob("*.gguf")):
+        return True
+    return False
+
+
+def is_bootstrapped(prefer_portable: bool = False, model_path: Optional[str] = None) -> bool:
+    if find_existing_llama_server(prefer_portable=prefer_portable) is None:
+        return False
+    if find_existing_speech(prefer_portable=prefer_portable) is None:
+        return False
+    if not has_local_llm_model(model_path):
+        return False
+    return True
+
+
+def _has_phonon_ready() -> bool:
+    is_win = platform.system() == "Windows"
+    venv_sub = ("Scripts", "python.exe") if is_win else ("bin", "python")
+    cands = [
+        STATE_DIR / ".venv" / venv_sub[0] / venv_sub[1],
+        ROOT / ".venv" / venv_sub[0] / venv_sub[1],
+        Path.home() / ".config" / "VoiceStudio" / "runtime" / "project" / ".venv" / "bin" / "python",
+        Path(sys.executable),
+    ]
+    kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if is_win and getattr(subprocess, "CREATE_NO_WINDOW", 0) else {}
+    for py in cands:
+        if not py.exists():
+            continue
+        try:
+            r = subprocess.run([str(py), "-c", "import ptts"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, **kw)
+            if r.returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def ensure_phonon_venv() -> None:
+    """Instala opcionalmente ptts (Phonon-40M-ES · 24 voces ES en CPU, sin PyTorch) en STATE_DIR/.venv."""
+    if _has_phonon_ready():
+        print("✅ Phonon-40M-ES (ptts · 24 voces ES · 0 VRAM) disponible.", flush=True)
+        return
+    is_win = platform.system() == "Windows"
+    venv_dir = STATE_DIR / ".venv"
+    venv_py = venv_dir / ("Scripts" if is_win else "bin") / ("python.exe" if is_win else "python")
+    try:
+        print("🎙️ Preparando entorno ligero para Phonon-40M-ES (24 voces ES en CPU · 0 VRAM)...", flush=True)
+        if not venv_py.exists():
+            subprocess.run([sys.executable, "-m", "venv", str(venv_dir)], check=True, timeout=60)
+        subprocess.run([str(venv_py), "-m", "pip", "install", "--quiet", "ptts==0.6.0"], check=True, timeout=180)
+        print("✅ Phonon-40M-ES instalado correctamente.", flush=True)
+    except Exception as exc:
+        print(f"   ℹ️ Phonon-40M-ES opcional omitido ({exc}); se usará Qwen3-TTS integrado en speech.cpp.", flush=True)
+
+
 def bootstrap_all(prefer_portable: bool = False, model_path: Optional[str] = None, skip_speech_pull: bool = False) -> dict:
     llama_bin, llama_env = ensure_llama_server(prefer_portable=prefer_portable)
     speech_bin = ensure_speech(prefer_portable=prefer_portable)
     if not skip_speech_pull:
         ensure_speech_models(speech_bin)
+        ensure_phonon_venv()
     gguf_path, gguf_args = resolve_llm_model(model_path)
     return {
+        "state_dir": str(STATE_DIR),
         "llama_bin": str(llama_bin),
         "llama_env": llama_env,
         "speech_bin": str(speech_bin),
+        "speech_env": _bin_env_for_dir(speech_bin.parent),
         "gguf_path": str(gguf_path),
         "gguf_args": gguf_args,
     }
 
 
 if __name__ == "__main__":
+    _configure_stdio_utf8()
     portable_flag = "--portable" in sys.argv
+    if "--check" in sys.argv:
+        sys.exit(0 if is_bootstrapped(prefer_portable=portable_flag) else 1)
     cfg = bootstrap_all(prefer_portable=portable_flag)
     print("\n✨ Bootstrap completado:")
     print(json.dumps(cfg, indent=2, ensure_ascii=False))

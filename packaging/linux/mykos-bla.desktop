@@ -1,0 +1,26 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MyKOS-Bla
+GenericName=Asistente de Voz 100% Local
+Comment=Asistente de voz soberano en español con llama.cpp, speech.cpp, Phonon-40M-ES y MyKOSito 2.0
+Exec=/usr/bin/mykos-bla open
+Icon=mykos-bla
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=AI;Voice;Assistant;Local;MyKOS;Llama;Qwen;
+StartupNotify=true
+StartupWMClass=MyKOS-Bla
+Actions=Start;Stop;Vault;
+
+[Desktop Action Start]
+Name=Iniciar MyKOS-Bla
+Exec=/usr/bin/mykos-bla open
+
+[Desktop Action Stop]
+Name=Apagar y liberar GPU
+Exec=/usr/bin/mykos-bla stop
+
+[Desktop Action Vault]
+Name=Abrir Bóveda Obsidian
+Exec=/usr/bin/mykos-bla vault

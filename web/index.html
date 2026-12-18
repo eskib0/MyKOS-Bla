@@ -705,7 +705,10 @@ btnWebToggle.addEventListener("click", async () => {
 const API_TOKEN = "__MYKOS_TOKEN__";
 const _fetch = window.fetch.bind(window);
 window.fetch = (url, opts = {}) => {
-  opts = { ...opts, headers: { ...(opts.headers || {}), "X-MyKOS-Token": API_TOKEN } };
+  const isSameOriginPath = typeof url === "string" && url.startsWith("/") && !url.startsWith("//");
+  if (isSameOriginPath) {
+    opts = { ...opts, headers: { ...(opts.headers || {}), "X-MyKOS-Token": API_TOKEN } };
+  }
   return _fetch(url, opts);
 };
 
@@ -1021,8 +1024,15 @@ async function ensureMic() {
     for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
     const rms = Math.sqrt(sum / ch.length);
 
+    const maxPcmSamples = sampleRate * 45;
+    const curSamples = pcmChunks.reduce((acc, arr) => acc + arr.length, 0);
+
     if (isRecording && !isBusy) {
       pcmChunks.push(new Float32Array(ch));
+      if (curSamples + ch.length >= maxPcmSamples) {
+        isRecording = false;
+        flushAudio();
+      }
     } else if (handsFree && !isBusy) {
       // Escucha continua tipo Alexa: arranca cuando detecta voz (RMS > 0.022)
       if (!speechActive && rms > 0.022) {
@@ -1033,7 +1043,7 @@ async function ensureMic() {
       } else if (speechActive) {
         pcmChunks.push(new Float32Array(ch));
         if (rms > 0.015) lastSpeechTs = performance.now();
-        if (performance.now() - lastSpeechTs > 1100) {
+        if (performance.now() - lastSpeechTs > 1100 || curSamples + ch.length >= maxPcmSamples) {
           speechActive = false;
           flushAudio();
         }
@@ -1338,6 +1348,10 @@ async function pollStatus() {
     if (d.alerts && d.alerts.length) {
       for (const al of d.alerts) {
         if (!seenAlertIds.has(al.id)) {
+          if (seenAlertIds.size >= 200) {
+            const oldest = seenAlertIds.values().next().value;
+            seenAlertIds.delete(oldest);
+          }
           seenAlertIds.add(al.id);
           pendingAlertsQueue.push(al);
         }
