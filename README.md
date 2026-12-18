@@ -1,5 +1,7 @@
 # MyKOS-Bla 2.5
 
+> 🌐 **Web oficial:** **[eskib0.github.io/MyKOS-Bla](https://eskib0.github.io/MyKOS-Bla/)** · 📦 **Descargas 1-clic:** **[Release v2.5.0 (Linux `.deb` / Windows `.exe`)](https://github.com/eskib0/MyKOS-Bla/releases/tag/v2.5.0)**
+
 Asistente de voz **local, soberano y en tiempo real** para **Linux y Windows 10/11** (diseñado para correr holgado en **4,5–5,6 GB de VRAM** en una gráfica doméstica de 8 GB), sin suscripciones ni telemetría.
 
 Todo el pipeline de voz (ASR + TTS), LLM, avatar animado, memoria Markdown y terminal corre 100 % en tu máquina. Las consultas a internet (noticias RSS/web de solo lectura y clima) son opcionales y pueden apagarse por completo con un clic en **`🔒 100% Offline`** o arrancando con `--offline`.
