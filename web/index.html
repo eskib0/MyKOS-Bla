@@ -258,6 +258,194 @@
       --mykos-avatar-size: min(166px, 20.5vh, 35vw);
     }
     .orb-avatar-overlay.hidden { display: none; }
+
+    /* Tarjeta flotante arrastrable y redimensionable estilo Muse ("Avatar en directo") */
+    .stage.muse-float-active .orb { display: none; }
+    .stage.muse-float-active .orb-wrap {
+      width: 100%;
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: center;
+      padding: 2px 4px;
+      gap: 10px;
+    }
+    .stage.muse-float-active .state-text {
+      text-align: right;
+      font-size: 12px;
+      margin: 0;
+    }
+    .muse-float-bounds {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 40;
+      overflow: hidden;
+    }
+    .muse-float-bounds.hidden { display: none; }
+    .muse-float-card {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 184px;
+      height: 315px;
+      border-radius: 32px;
+      overflow: hidden;
+      pointer-events: auto;
+      background: #050810;
+      box-shadow:
+        0 2px 8px rgba(0, 0, 0, 0.24),
+        0 20px 50px rgba(0, 0, 0, 0.56),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: box-shadow 0.2s ease;
+      outline: none;
+    }
+    .muse-float-card:active,
+    .muse-float-card.dragging { cursor: grabbing; }
+    .muse-float-card:focus-visible {
+      box-shadow:
+        0 0 0 2px rgba(0, 229, 255, 0.7),
+        0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .muse-float-card.state-speaking {
+      box-shadow:
+        0 0 0 1.5px rgba(0, 229, 255, 0.72),
+        0 18px 46px rgba(0, 229, 255, 0.18),
+        0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .muse-float-card.state-listening {
+      box-shadow:
+        0 0 0 1.5px rgba(236, 184, 112, 0.78),
+        0 18px 46px rgba(236, 184, 112, 0.16),
+        0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .muse-float-card.state-thinking {
+      box-shadow:
+        0 0 0 1.5px rgba(176, 158, 255, 0.75),
+        0 18px 46px rgba(176, 158, 255, 0.18),
+        0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .muse-float-media {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .muse-float-media .mykos-avatar-slot,
+    .muse-float-media .mykos-avatar-media {
+      width: 100% !important;
+      height: 100% !important;
+      border-radius: 32px !important;
+      box-shadow: none !important;
+    }
+    .muse-float-bottom {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 12px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      pointer-events: none;
+    }
+    .muse-float-status {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.92);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+      background: rgba(10, 14, 24, 0.42);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 2px 9px;
+      border-radius: 999px;
+      line-height: 1.4;
+      pointer-events: none;
+    }
+    .muse-float-pill {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 9999px;
+      background: rgba(40, 41, 43, 0.78);
+      backdrop-filter: saturate(180%) blur(24px);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12),
+        0 12px 40px rgba(0, 0, 0, 0.45),
+        0 1px 2px rgba(0, 0, 0, 0.28);
+    }
+    .muse-pill-btn {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: none;
+      border-radius: 9999px;
+      background: transparent;
+      color: #f3f6ff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease;
+    }
+    .muse-pill-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border: none;
+    }
+    .muse-pill-btn:active {
+      transform: scale(0.93);
+      filter: brightness(0.95);
+    }
+    .muse-pill-btn.active {
+      background: rgba(0, 229, 255, 0.22);
+      color: #00e5ff;
+    }
+    .muse-pill-btn.muted {
+      background: rgba(236, 184, 112, 0.22);
+      color: #ecb870;
+    }
+    .muse-pill-btn.end-call {
+      color: #e7354a;
+    }
+    .muse-pill-btn.end-call:hover {
+      background: rgba(231, 53, 74, 0.18);
+    }
+    .muse-resize-handle {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 28px;
+      height: 28px;
+      z-index: 15;
+      cursor: nesw-resize;
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: 6px;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+    .muse-float-card:hover .muse-resize-handle,
+    .muse-float-card.resizing .muse-resize-handle { opacity: 0.85; }
+    .muse-resize-arc {
+      width: 12px;
+      height: 12px;
+      border-left: 2.5px solid rgba(255, 255, 255, 0.85);
+      border-bottom: 2.5px solid rgba(255, 255, 255, 0.85);
+      border-bottom-left-radius: 8px;
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+    }
     .orb-wrap.detached .orb {
       opacity: 0.22;
       filter: grayscale(0.75);
@@ -470,7 +658,13 @@
         <div class="card">
           <div class="section-title"><span>🎭 Avatar y Voz</span></div>
           <div class="controls-stack">
+            <select id="avatarSelect" title="Elegir avatar animado (0 MB VRAM)">
+              <option value="mykosito">🤖 Avatar: MyKOSito 2.0</option>
+              <option value="guardian">🛡️ Avatar: Guardián</option>
+              <option value="igorito">⚡ Avatar: Igorito (4 estados)</option>
+            </select>
             <button id="btnAvatarToggle" class="active-mode" title="Activa o desactiva el avatar de vídeo estilo Muse.ai dentro del orbe">🎭 Avatar: ON</button>
+            <button id="btnFloatAvatar" title="Muestra el avatar en tarjeta flotante arrastrable estilo Muse sobre el chat">✨ Tarjeta Flotante Muse</button>
             <button id="btnAvatarWindow" title="Abre el avatar en una ventana nativa independiente (detiene el orbe mientras esté abierta)">🪟 Ventana Avatar</button>
             <div class="voice-row">
               <select id="voiceSelect" title="Voz TTS en español (24 voces nativas Phonon-40M-ES)">
@@ -529,6 +723,29 @@
         </div>
 
         <div class="chat-box" id="chatBox"></div>
+
+        <div class="muse-float-bounds hidden" id="museFloatBounds" aria-label="Contenedor del avatar flotante">
+          <div class="muse-float-card" id="museFloatCard" role="region" aria-label="Avatar en directo" tabindex="0" title="Arrastra para mover o usa las flechas del teclado">
+            <div class="muse-float-media" id="museFloatMedia"></div>
+            <div class="muse-float-bottom">
+              <div class="muse-float-status" id="museFloatStatus" role="status" aria-live="polite">ESPERANDO</div>
+              <div class="muse-float-pill" role="group" aria-label="Acciones de llamada">
+                <button type="button" class="muse-pill-btn" id="btnFloatSpeaker" title="Silenciar / activar audio de respuesta" aria-pressed="false">
+                  <svg id="iconFloatSpeaker" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                </button>
+                <button type="button" class="muse-pill-btn" id="btnFloatMic" title="Hablar / parar micrófono" aria-pressed="false">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
+                </button>
+                <button type="button" class="muse-pill-btn end-call" id="btnFloatClose" title="Cerrar tarjeta flotante y volver al orbe">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="muse-resize-handle" id="museResizeHandle" title="Arrastra para redimensionar">
+              <div class="muse-resize-arc"></div>
+            </div>
+          </div>
+        </div>
 
         <form class="text-bar" id="textForm">
           <input type="text" id="textInput" placeholder="Escribe una orden o pulsa el orbe / espacio para hablar..." autocomplete="off" />
@@ -740,9 +957,60 @@ const orbVisual = window.MyKOSCallVisual ? window.MyKOSCallVisual.mount(orbCanva
 if (orbVisual) orbVisual.start();
 
 const orbAvatarOverlay = document.getElementById("orbAvatarOverlay");
+const avatarSelect = document.getElementById("avatarSelect");
 const btnAvatarToggle = document.getElementById("btnAvatarToggle");
+const btnFloatAvatar = document.getElementById("btnFloatAvatar");
 const btnAvatarWindow = document.getElementById("btnAvatarWindow");
 const btnDockInline = document.getElementById("btnDockInline");
+const stageCard = document.querySelector(".stage");
+const museFloatBounds = document.getElementById("museFloatBounds");
+const museFloatCard = document.getElementById("museFloatCard");
+const museFloatMedia = document.getElementById("museFloatMedia");
+const museFloatStatus = document.getElementById("museFloatStatus");
+const btnFloatSpeaker = document.getElementById("btnFloatSpeaker");
+const iconFloatSpeaker = document.getElementById("iconFloatSpeaker");
+const btnFloatMic = document.getElementById("btnFloatMic");
+const btnFloatClose = document.getElementById("btnFloatClose");
+const museResizeHandle = document.getElementById("museResizeHandle");
+let floatAvatarMode = (() => {
+  try { return localStorage.getItem("mykos_bla_float_card") !== "off"; } catch (e) { return true; }
+})();
+let speakerMuted = false;
+let playbackGain = null;
+const AVATAR_PRESETS = {
+  mykosito: {
+    poster: "/avatars/avatar_poster.webp",
+    clips: {
+      idle: "/avatars/avatar_idle.mp4",
+      working: "/avatars/avatar_working.mp4",
+      speaking: "/avatars/avatar_speaking.mp4",
+    },
+  },
+  guardian: {
+    poster: "/avatars/guardian_poster.webp",
+    clips: {
+      idle: "/avatars/guardian_idle.mp4",
+      working: "/avatars/guardian_working.mp4",
+      speaking: "/avatars/guardian_speaking.mp4",
+    },
+  },
+  igorito: {
+    poster: "/avatars/igorito_poster.webp",
+    clips: {
+      idle: "/avatars/igorito_idle.mp4",
+      waking: "/avatars/igorito_waking.mp4",
+      working: "/avatars/igorito_working.mp4",
+      speaking: "/avatars/igorito_speaking.mp4",
+    },
+  },
+};
+let selectedAvatarId = (() => {
+  try {
+    const s = localStorage.getItem("mykos_bla_avatar_id");
+    return (s && AVATAR_PRESETS[s]) ? s : "mykosito";
+  } catch (e) { return "mykosito"; }
+})();
+if (avatarSelect) avatarSelect.value = selectedAvatarId;
 let avatarEnabled = (() => {
   try { return localStorage.getItem("mykos_bla_avatar") !== "off"; } catch (e) { return true; }
 })();
@@ -756,20 +1024,247 @@ const avatarChannel = typeof BroadcastChannel !== "undefined"
   ? new BroadcastChannel("mykos_bla_avatar_sync")
   : null;
 
-const orbAvatar = (window.MyKOSMuseAvatar && orbAvatarOverlay)
-  ? window.MyKOSMuseAvatar.mount(orbAvatarOverlay, { mode: "talk" })
-  : null;
+let orbAvatar = null;
+let floatAvatar = null;
+let hasPlayedStartupWake = false;
+function mountSelectedAvatar(isStartup = false) {
+  if (!window.MyKOSMuseAvatar || !orbAvatarOverlay) return;
+  if (orbAvatar && typeof orbAvatar.destroy === "function") {
+    try { orbAvatar.destroy(); } catch (e) {}
+  }
+  if (floatAvatar && typeof floatAvatar.destroy === "function") {
+    try { floatAvatar.destroy(); } catch (e) {}
+  }
+  orbAvatarOverlay.innerHTML = "";
+  if (museFloatMedia) museFloatMedia.innerHTML = "";
+  const preset = AVATAR_PRESETS[selectedAvatarId] || AVATAR_PRESETS.mykosito;
+  const onAvatarEvent = (ev) => {
+    if (ev && ev.type === "waking-ended" && lastAvatarState === "waking") {
+      lastAvatarState = "idle";
+      if (orbAvatar) orbAvatar.setState("idle");
+      if (floatAvatar) floatAvatar.setState("idle");
+      if (museFloatStatus) museFloatStatus.textContent = handsFree ? "ESCUCHA" : "ESPERANDO";
+    }
+  };
+  orbAvatar = window.MyKOSMuseAvatar.mount(orbAvatarOverlay, {
+    mode: "talk",
+    poster: preset.poster,
+    clips: preset.clips,
+    onEvent: onAvatarEvent,
+  });
+  if (museFloatMedia) {
+    floatAvatar = window.MyKOSMuseAvatar.mount(museFloatMedia, {
+      mode: "talk",
+      shape: "rounded",
+      size: "100%",
+      poster: preset.poster,
+      clips: preset.clips,
+      onEvent: onAvatarEvent,
+    });
+  }
+  if (isStartup && !hasPlayedStartupWake && preset.clips.waking && lastAvatarState === "idle") {
+    hasPlayedStartupWake = true;
+    lastAvatarState = "waking";
+    orbAvatar.setState("waking");
+    if (floatAvatar) floatAvatar.setState("waking");
+    if (museFloatStatus) museFloatStatus.textContent = "DESPERTANDO";
+  } else {
+    orbAvatar.setState(lastAvatarState);
+    if (floatAvatar) floatAvatar.setState(lastAvatarState);
+  }
+  applyAvatarToggle();
+}
+mountSelectedAvatar(true);
+
+if (avatarSelect) {
+  avatarSelect.addEventListener("change", () => {
+    selectedAvatarId = AVATAR_PRESETS[avatarSelect.value] ? avatarSelect.value : "mykosito";
+    try { localStorage.setItem("mykos_bla_avatar_id", selectedAvatarId); } catch (e) {}
+    mountSelectedAvatar();
+    if (avatarChannel) {
+      avatarChannel.postMessage({ type: "avatar", avatarId: selectedAvatarId });
+    }
+  });
+}
 
 function applyAvatarToggle() {
   if (!orbAvatarOverlay || !btnAvatarToggle) return;
-  const showInline = avatarEnabled && !avatarDetached;
+  const showFloat = avatarEnabled && floatAvatarMode && !avatarDetached;
+  const showInline = avatarEnabled && !floatAvatarMode && !avatarDetached;
   orbAvatarOverlay.classList.toggle("hidden", !showInline);
+  if (museFloatBounds) museFloatBounds.classList.toggle("hidden", !showFloat);
+  if (stageCard) stageCard.classList.toggle("muse-float-active", showFloat);
   if (orbAvatar) {
     if (showInline) orbAvatar.resume();
     else orbAvatar.pause();
   }
+  if (floatAvatar) {
+    if (showFloat) floatAvatar.resume();
+    else floatAvatar.pause();
+  }
+  if (orbVisual) {
+    if (showFloat || avatarDetached) orbVisual.stop();
+    else orbVisual.start();
+  }
   btnAvatarToggle.textContent = avatarEnabled ? "🎭 Avatar: ON" : "🔵 Orbe clásico";
   btnAvatarToggle.classList.toggle("active-mode", avatarEnabled);
+  if (btnFloatAvatar) {
+    btnFloatAvatar.textContent = floatAvatarMode ? "✨ Tarjeta Muse: ON" : "✨ Tarjeta Flotante Muse";
+    btnFloatAvatar.classList.toggle("active-mode", showFloat);
+  }
+  if (showFloat) requestAnimationFrame(layoutFloatCard);
+}
+
+// Posición y tamaño persistentes de la tarjeta flotante Muse (ratio 7:12)
+let floatLayout = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("mykos_bla_float_layout") || "null");
+    if (saved && typeof saved.w === "number") return saved;
+  } catch (e) {}
+  return { x: null, y: 44, w: 184 };
+})();
+
+function saveFloatLayout() {
+  try { localStorage.setItem("mykos_bla_float_layout", JSON.stringify(floatLayout)); } catch (e) {}
+}
+
+function layoutFloatCard() {
+  if (!museFloatBounds || !museFloatCard) return;
+  const rect = museFloatBounds.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const minW = 140;
+  const maxW = Math.min(300, Math.max(minW, rect.width - 24));
+  floatLayout.w = Math.max(minW, Math.min(maxW, floatLayout.w || 184));
+  const h = Math.round(floatLayout.w * 12 / 7);
+  const maxX = Math.max(8, rect.width - floatLayout.w - 10);
+  const maxY = Math.max(8, rect.height - h - 68);
+  if (floatLayout.x === null || typeof floatLayout.x !== "number") {
+    floatLayout.x = maxX;
+  }
+  floatLayout.x = Math.max(8, Math.min(maxX, floatLayout.x));
+  floatLayout.y = Math.max(8, Math.min(maxY, floatLayout.y));
+  museFloatCard.style.width = `${floatLayout.w}px`;
+  museFloatCard.style.height = `${h}px`;
+  museFloatCard.style.transform = `translate3d(${Math.round(floatLayout.x)}px, ${Math.round(floatLayout.y)}px, 0)`;
+}
+
+if (museFloatCard) {
+  let dragState = null;
+  museFloatCard.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || e.target.closest("#museResizeHandle")) return;
+    museFloatCard.setPointerCapture(e.pointerId);
+    museFloatCard.classList.add("dragging");
+    dragState = { id: e.pointerId, startX: e.clientX, startY: e.clientY, origX: floatLayout.x || 0, origY: floatLayout.y || 0 };
+  });
+  museFloatCard.addEventListener("pointermove", (e) => {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    floatLayout.x = dragState.origX + (e.clientX - dragState.startX);
+    floatLayout.y = dragState.origY + (e.clientY - dragState.startY);
+    layoutFloatCard();
+  });
+  const endDrag = (e) => {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    dragState = null;
+    museFloatCard.classList.remove("dragging");
+    saveFloatLayout();
+  };
+  museFloatCard.addEventListener("pointerup", endDrag);
+  museFloatCard.addEventListener("pointercancel", endDrag);
+
+  museFloatCard.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 32 : 16;
+    if (e.key === "ArrowLeft") { floatLayout.x -= step; }
+    else if (e.key === "ArrowRight") { floatLayout.x += step; }
+    else if (e.key === "ArrowUp") { floatLayout.y -= step; }
+    else if (e.key === "ArrowDown") { floatLayout.y += step; }
+    else return;
+    e.preventDefault();
+    layoutFloatCard();
+    saveFloatLayout();
+  });
+}
+
+if (museResizeHandle && museFloatCard) {
+  let resizeState = null;
+  museResizeHandle.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    museResizeHandle.setPointerCapture(e.pointerId);
+    museFloatCard.classList.add("resizing");
+    resizeState = { id: e.pointerId, startX: e.clientX, startY: e.clientY, origW: floatLayout.w, origX: floatLayout.x || 0 };
+  });
+  museResizeHandle.addEventListener("pointermove", (e) => {
+    if (!resizeState || e.pointerId !== resizeState.id) return;
+    // Esquina inferior izquierda: arrastrar a la izquierda o abajo agranda la tarjeta
+    const dx = resizeState.startX - e.clientX;
+    const dy = (e.clientY - resizeState.startY) * (7 / 12);
+    const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy;
+    const nextW = Math.max(140, Math.min(300, Math.round(resizeState.origW + delta)));
+    const actualDelta = nextW - resizeState.origW;
+    floatLayout.w = nextW;
+    floatLayout.x = resizeState.origX - actualDelta;
+    layoutFloatCard();
+  });
+  const endResize = (e) => {
+    if (!resizeState || e.pointerId !== resizeState.id) return;
+    resizeState = null;
+    museFloatCard.classList.remove("resizing");
+    saveFloatLayout();
+  };
+  museResizeHandle.addEventListener("pointerup", endResize);
+  museResizeHandle.addEventListener("pointercancel", endResize);
+}
+
+window.addEventListener("resize", () => {
+  if (avatarEnabled && floatAvatarMode && !avatarDetached) layoutFloatCard();
+});
+
+if (btnFloatAvatar) {
+  btnFloatAvatar.addEventListener("click", () => {
+    floatAvatarMode = !floatAvatarMode;
+    if (floatAvatarMode && !avatarEnabled) {
+      avatarEnabled = true;
+      try { localStorage.setItem("mykos_bla_avatar", "on"); } catch (e) {}
+    }
+    try { localStorage.setItem("mykos_bla_float_card", floatAvatarMode ? "on" : "off"); } catch (e) {}
+    applyAvatarToggle();
+  });
+}
+
+if (btnFloatClose) {
+  btnFloatClose.addEventListener("click", () => {
+    floatAvatarMode = false;
+    try { localStorage.setItem("mykos_bla_float_card", "off"); } catch (e) {}
+    applyAvatarToggle();
+  });
+}
+
+if (btnFloatMic) {
+  btnFloatMic.addEventListener("click", () => {
+    orb.click();
+  });
+}
+
+function updateSpeakerMuteUI() {
+  if (!btnFloatSpeaker || !iconFloatSpeaker) return;
+  btnFloatSpeaker.classList.toggle("muted", speakerMuted);
+  btnFloatSpeaker.setAttribute("aria-pressed", String(speakerMuted));
+  btnFloatSpeaker.title = speakerMuted ? "Activar audio de respuesta" : "Silenciar audio de respuesta";
+  iconFloatSpeaker.innerHTML = speakerMuted
+    ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+    : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+}
+
+if (btnFloatSpeaker) {
+  btnFloatSpeaker.addEventListener("click", () => {
+    speakerMuted = !speakerMuted;
+    if (playbackGain) {
+      try { playbackGain.gain.value = speakerMuted ? 0 : 1; } catch (e) {}
+    }
+    if (currentAudio && typeof currentAudio.muted === "boolean") {
+      currentAudio.muted = speakerMuted;
+    }
+    updateSpeakerMuteUI();
+  });
 }
 
 function enterDetachedAvatarMode() {
@@ -783,6 +1278,7 @@ function enterDetachedAvatarMode() {
     btnAvatarWindow.classList.add("active-mode");
   }
   if (avatarChannel) {
+    avatarChannel.postMessage({ type: "avatar", avatarId: selectedAvatarId });
     avatarChannel.postMessage({ type: "state", state: lastAvatarState, label: lastAvatarLabel });
   }
 }
@@ -937,21 +1433,64 @@ function populateVoices(voices) {
   }
 }
 
+let celebrateTimer = null;
+function triggerCelebration(durationMs = 3500) {
+  if (isBusy) return;
+  if (celebrateTimer) clearTimeout(celebrateTimer);
+  setOrbState("celebrating", "¡HECHO!", "¡Tarea completada!");
+  celebrateTimer = setTimeout(() => {
+    celebrateTimer = null;
+    if (!isBusy && lastAvatarState === "celebrating") {
+      setOrbState("", handsFree ? "ESCUCHA" : "HABLAR", handsFree ? "Manos libres activo: háblame cuando quieras" : "Pulsa el orbe para hablar");
+    }
+  }, durationMs);
+}
+
 function setOrbState(cls, label, msg) {
+  if (cls !== "celebrating" && celebrateTimer) {
+    clearTimeout(celebrateTimer);
+    celebrateTimer = null;
+  }
   orb.className = "orb" + (cls ? " " + cls : "");
   orbWrap.className = "orb-wrap" + (cls ? " " + cls : "") + (avatarDetached ? " detached" : "");
   orbMode = cls === "listening" ? "hearing" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "listening"));
-  const avatarState = cls === "listening" ? "listening" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "idle"));
+  const avatarState = cls === "listening" ? "listening"
+    : (cls === "thinking" ? "thinking"
+    : (cls === "speaking" ? "speaking"
+    : (cls === "celebrating" ? "celebrating" : "idle")));
   lastAvatarState = avatarState;
   lastAvatarLabel = label;
   if (orbAvatar) {
     orbAvatar.setState(avatarState);
+  }
+  if (floatAvatar) {
+    floatAvatar.setState(avatarState);
+  }
+  if (museFloatCard) {
+    museFloatCard.classList.toggle("state-speaking", avatarState === "speaking");
+    museFloatCard.classList.toggle("state-listening", avatarState === "listening");
+    museFloatCard.classList.toggle("state-thinking", avatarState === "thinking");
+  }
+  if (museFloatStatus) {
+    museFloatStatus.textContent = label || (avatarState === "speaking" ? "HABLANDO" : (avatarState === "thinking" ? "PENSANDO" : (avatarState === "listening" ? "OYENDO" : "ESPERANDO")));
+  }
+  if (btnFloatMic) {
+    const isMicOn = avatarState === "listening";
+    btnFloatMic.classList.toggle("active", isMicOn);
+    btnFloatMic.setAttribute("aria-pressed", String(isMicOn));
   }
   if (avatarChannel && avatarDetached) {
     avatarChannel.postMessage({ type: "state", state: avatarState, label });
   }
   orbLabel.textContent = label;
   stateText.textContent = msg;
+}
+
+let currentModelName = "";
+
+function formatMsgTimestamp(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} · ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function appendMsg(role, text, meta = "", tools = []) {
@@ -968,12 +1507,12 @@ function appendMsg(role, text, meta = "", tools = []) {
     });
     div.appendChild(wrap);
   }
-  if (meta) {
-    const m = document.createElement("div");
-    m.className = "meta";
-    m.textContent = meta;
-    div.appendChild(m);
-  }
+  const stamp = formatMsgTimestamp();
+  const fullMeta = meta ? `${stamp} · ${meta}` : stamp;
+  const m = document.createElement("div");
+  m.className = "meta";
+  m.textContent = fullMeta;
+  div.appendChild(m);
   chatBox.appendChild(div);
   chatBox.scrollTop = chatBox.scrollHeight;
 }
@@ -1075,6 +1614,57 @@ async function flushAudio() {
 }
 
 let playbackCtx = null;
+let lipSyncRaf = null;
+
+function stopVoiceLipSyncLoop() {
+  if (lipSyncRaf) {
+    cancelAnimationFrame(lipSyncRaf);
+    lipSyncRaf = null;
+  }
+  if (orbAvatar && typeof orbAvatar.setSpeechEnergy === "function") orbAvatar.setSpeechEnergy(0, true);
+  if (floatAvatar && typeof floatAvatar.setSpeechEnergy === "function") floatAvatar.setSpeechEnergy(0, true);
+}
+
+function startVoiceLipSyncLoop(analyserNode) {
+  stopVoiceLipSyncLoop();
+  if (!analyserNode) return;
+  const buf = new Uint8Array(analyserNode.fftSize);
+  let audible = false;
+  let silenceStart = 0;
+
+  const tick = (now) => {
+    if (activeVoiceAnalyser !== analyserNode) {
+      stopVoiceLipSyncLoop();
+      return;
+    }
+    analyserNode.getByteTimeDomainData(buf);
+    let sumSq = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = (buf[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / buf.length);
+    const norm = Math.min(1, rms * 5.5);
+
+    // Histéresis: abre la boca al instante al detectar sílaba; la cierra tras 140ms de pausa real
+    if (rms > 0.020) {
+      audible = true;
+      silenceStart = 0;
+    } else if (rms < 0.013) {
+      if (!silenceStart) silenceStart = now;
+      if (now - silenceStart >= 140) audible = false;
+    }
+
+    if (orbAvatar && typeof orbAvatar.setSpeechEnergy === "function") {
+      orbAvatar.setSpeechEnergy(norm, audible);
+    }
+    if (floatAvatar && typeof floatAvatar.setSpeechEnergy === "function") {
+      floatAvatar.setSpeechEnergy(norm, audible);
+    }
+    lipSyncRaf = requestAnimationFrame(tick);
+  };
+  lipSyncRaf = requestAnimationFrame(tick);
+}
 
 function escHtml(s) {
   return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -1091,6 +1681,7 @@ async function playAudioB64(b64) {
 
     const finish = () => {
       activeVoiceAnalyser = null;
+      stopVoiceLipSyncLoop();
       currentAudio = null;
       resolve();
     };
@@ -1112,17 +1703,24 @@ async function playAudioB64(b64) {
       src.buffer = audioBuf;
       const outAnalyser = playbackCtx.createAnalyser();
       outAnalyser.fftSize = 1024;
+      if (!playbackGain) {
+        playbackGain = playbackCtx.createGain();
+        playbackGain.connect(playbackCtx.destination);
+      }
+      playbackGain.gain.value = speakerMuted ? 0 : 1;
       src.connect(outAnalyser);
-      outAnalyser.connect(playbackCtx.destination);
+      outAnalyser.connect(playbackGain);
 
       activeVoiceAnalyser = outAnalyser;
       setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
+      startVoiceLipSyncLoop(outAnalyser);
       currentAudio = { pause: () => { try { src.stop(); } catch (e) {} } };
       src.onended = finish;
       src.start(0);
     } catch (e) {
       // Fallback seguro si el navegador bloquea AudioContext antes del primer gesto
       const audio = new Audio("data:audio/wav;base64," + b64);
+      audio.muted = speakerMuted;
       currentAudio = audio;
       setOrbState("speaking", "HABLANDO", "MyKOS-Bla respondiendo...");
       audio.onended = finish;
@@ -1154,8 +1752,9 @@ async function sendVoiceBlob(blob) {
       appendMsg("bot", "Error: " + (data.error || "desconocido"));
     } else if (!data.empty) {
       updateTimings(data.timings);
+      const modelTag = data.model || currentModelName;
       appendMsg("user", data.transcript, `ASR: ${data.timings.asr_ms} ms`);
-      appendMsg("bot", data.reply, `LLM: ${data.timings.llm_ms} ms · TTS: ${data.timings.tts_ms} ms`, data.tools);
+      appendMsg("bot", data.reply, `${modelTag ? modelTag + " · " : ""}LLM: ${data.timings.llm_ms} ms · TTS: ${data.timings.tts_ms} ms`, data.tools);
       await playAudioB64(data.audio_b64);
     }
   } catch (err) {
@@ -1182,7 +1781,8 @@ async function sendQuick(text) {
     const data = await resp.json();
     if (data.ok) {
       updateTimings(data.timings);
-      appendMsg("bot", data.reply, `LLM: ${data.timings.llm_ms} ms · TTS: ${data.timings.tts_ms} ms`, data.tools);
+      const modelTag = data.model || currentModelName;
+      appendMsg("bot", data.reply, `${modelTag ? modelTag + " · " : ""}LLM: ${data.timings.llm_ms} ms · TTS: ${data.timings.tts_ms} ms`, data.tools);
       await playAudioB64(data.audio_b64);
     } else {
       appendMsg("bot", "Error: " + data.error);
@@ -1278,6 +1878,7 @@ async function pollStatus() {
     if (typeof d.web_online === "boolean") {
       renderWebToggle(d.web_online, Boolean(d.brave_configured));
     }
+    if (d.model) currentModelName = d.model;
     document.getElementById("pillModel").textContent = "LLM: " + d.model + (d.tts_engine ? " · " + d.tts_engine : "");
     if (d.gpu && d.gpu.available) {
       const pct = Math.min(100, Math.round((d.gpu.vram_used_mib / d.gpu.vram_total_mib) * 100));

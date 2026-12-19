@@ -46,9 +46,76 @@ SPANISH_VOICES = [
     {"id": "Ulises", "label": "Ulises · MX (M · grave)", "group": "Latino / Neutro"},
     {"id": "Leonel", "label": "Leonel · MX (M · suave)", "group": "Latino / Neutro"},
     {"id": "Nico", "label": "Nico · MX (M · directo)", "group": "Latino / Neutro"},
+    # Especial Retro / Sci-Fi
+    {"id": "Loquendo", "label": "Loquendo · España (Retro 2006)", "group": "Especial · Retro / Sci-Fi"},
+    {"id": "Ciber-IA", "label": "Ciber-IA · Robótica (Sci-Fi)", "group": "Especial · Retro / Sci-Fi"},
+    {"id": "Casco-Táctico", "label": "Casco-Táctico · Radio (Guardián)", "group": "Especial · Retro / Sci-Fi"},
 ]
 
 VALID_VOICE_IDS = {v["id"] for v in SPANISH_VOICES} | {"default"}
+
+
+def apply_loquendo_dsp(samples: np.ndarray) -> np.ndarray:
+    """Efecto DSP ligero en NumPy puro (0 VRAM) estilo Loquendo clásico 2006 (Jorge)."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size < 64:
+        return arr
+    # 1. Cadencia ligeramente más ágil y metálica (1.045x)
+    new_len = max(32, int(arr.size / 1.045))
+    x_old = np.linspace(0.0, 1.0, arr.size, dtype=np.float32)
+    x_new = np.linspace(0.0, 1.0, new_len, dtype=np.float32)
+    arr = np.interp(x_new, x_old, arr).astype(np.float32)
+    # 2. Textura concatenativa 12 kHz -> 24 kHz (brillo retro inconfundible)
+    half = arr[::2]
+    arr = np.interp(
+        np.linspace(0.0, 1.0, arr.size, dtype=np.float32),
+        np.linspace(0.0, 1.0, half.size, dtype=np.float32),
+        half,
+    ).astype(np.float32)
+    # 3. Pre-énfasis consonántico + compresión suave de locución
+    pre = np.empty_like(arr)
+    pre[0] = arr[0]
+    pre[1:] = arr[1:] - 0.52 * arr[:-1]
+    arr = 0.65 * arr + 0.35 * pre
+    arr = np.tanh(arr * 1.55) / np.tanh(np.float32(1.55))
+    return arr.astype(np.float32)
+
+
+def apply_ciber_ia_dsp(samples: np.ndarray, sample_rate: int = 24000) -> np.ndarray:
+    """Voz robótica Sci-Fi (resonador metálico comb-filter + ring-mod sutil 55 Hz, 0 VRAM)."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size < 64:
+        return arr
+    # 1. Resonador metálico de armadura (comb filter 7.5 ms + 13 ms)
+    d1 = max(1, int(sample_rate * 0.0075))
+    d2 = max(1, int(sample_rate * 0.0130))
+    out = arr.copy()
+    if arr.size > d1:
+        out[d1:] += 0.38 * arr[:-d1]
+    if arr.size > d2:
+        out[d2:] -= 0.24 * arr[:-d2]
+    # 2. Modulación en anillo sutil (55 Hz) mezclada al 28% para mantener 100% inteligibilidad
+    t = np.arange(out.size, dtype=np.float32) / float(sample_rate)
+    carrier = np.sin(2.0 * np.pi * 55.0 * t).astype(np.float32)
+    out = 0.72 * out + 0.28 * (out * carrier)
+    # 3. Compresión limpia
+    out = np.tanh(out * 1.4) / np.tanh(np.float32(1.4))
+    return out.astype(np.float32)
+
+
+def apply_casco_tactico_dsp(samples: np.ndarray) -> np.ndarray:
+    """Efecto comunicador de casco táctico / radio futurista (bandpass + saturación cálida)."""
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size < 64:
+        return arr
+    # Paso-alto ligero (quita graves retumbones) + suavizado paso-bajo (efecto radio)
+    hp = np.empty_like(arr)
+    hp[0] = arr[0]
+    hp[1:] = arr[1:] - 0.78 * arr[:-1]
+    kernel = np.array([0.2, 0.3, 0.3, 0.2], dtype=np.float32)
+    bp = np.convolve(hp, kernel, mode="same").astype(np.float32)
+    out = np.tanh(bp * 2.1) / np.tanh(np.float32(2.1))
+    return out.astype(np.float32)
 
 
 def pcm_float_to_wav(samples: np.ndarray, sample_rate: int) -> bytes:
@@ -141,7 +208,14 @@ def main() -> None:
                 if not text:
                     text = "Listo."
                 with synth_lock:
-                    audio = tts.synth(text, voice=voice)
+                    if voice == "Loquendo":
+                        audio = apply_loquendo_dsp(tts.synth(text, voice="Borja"))
+                    elif voice == "Ciber-IA":
+                        audio = apply_ciber_ia_dsp(tts.synth(text, voice="Guillermo"), sr)
+                    elif voice == "Casco-Táctico":
+                        audio = apply_casco_tactico_dsp(tts.synth(text, voice="Guillermo"))
+                    else:
+                        audio = tts.synth(text, voice=voice)
                 wav_bytes = pcm_float_to_wav(audio, sr)
                 self.send_response(200)
                 self.send_header("Content-Type", "audio/wav")

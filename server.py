@@ -62,6 +62,7 @@ SYSTEM_PROMPT = (
         "Eres MyKOS-Bla, un asistente de voz local con control seguro del sistema que corre en el ordenador Linux del usuario. "
     )
     + "Responde SIEMPRE en español natural, directo, cercano y conciso (máximo 2 o 3 frases cortas, pensado para escucharse en voz alta). "
+    "Escribe SIEMPRE los números, horas, porcentajes, fechas y temperaturas en cifras (por ejemplo: 23 °C, 45 %, 18:30), nunca con letras. "
     "NUNCA uses markdown, asteriscos, viñetas, emojis ni bloques de código en tus respuestas, ni leas URLs en voz alta. "
     "Cuando el usuario pregunte la hora, el estado del PC o la gráfica, qué procesos ocupan VRAM o RAM, pida un temporizador, una nota, un cálculo, el clima, "
     "noticias actuales o investigar algo en internet (herramientas buscar_web y leer_web en modo solo lectura), "
@@ -867,6 +868,7 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                     wav, tts_ms = engine.synthesize(reply, voice=voice)
                     return self._send_json({
                         "ok": True,
+                        "model": engine.model_name,
                         "transcript": user_text,
                         "reply": reply,
                         "tools": tools_used,
@@ -895,6 +897,7 @@ def make_handler(engine: EngineSupervisor, lifecycle: dict):
                     return self._send_json({
                         "ok": True,
                         "empty": False,
+                        "model": engine.model_name,
                         "transcript": transcript,
                         "reply": reply,
                         "tools": tools_used,

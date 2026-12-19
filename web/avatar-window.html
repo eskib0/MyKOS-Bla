@@ -59,6 +59,9 @@
     body.state-thinking #avatarMount .mykos-avatar-slot {
       box-shadow: 0 0 0 2px rgba(176, 158, 255, 0.85), 0 0 24px rgba(176, 158, 255, 0.22);
     }
+    body.state-celebrating #avatarMount .mykos-avatar-slot {
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.9), 0 0 28px rgba(16, 185, 129, 0.32);
+    }
 
     .footer {
       height: 44px;
@@ -93,6 +96,8 @@
     body.state-thinking .dot { background: var(--violet); box-shadow: 0 0 12px var(--violet); }
     body.state-listening .status-pill { color: var(--amber); }
     body.state-thinking .status-pill { color: var(--violet); }
+    body.state-celebrating .dot { background: var(--green); box-shadow: 0 0 14px var(--green); }
+    body.state-celebrating .status-pill { color: var(--green); }
 
     .actions {
       display: flex;
@@ -132,24 +137,76 @@
   <script src="/muse-avatar.js"></script>
   <script>
     const statusLabel = document.getElementById("statusLabel");
-    const avatar = MyKOSMuseAvatar.mount(document.getElementById("avatarMount"), {
-      mode: "talk",
-      shape: "rounded",
-      size: "100%",
-    });
+    const avatarMount = document.getElementById("avatarMount");
+    const AVATAR_PRESETS = {
+      mykosito: {
+        poster: "/avatars/avatar_poster.webp",
+        clips: {
+          idle: "/avatars/avatar_idle.mp4",
+          working: "/avatars/avatar_working.mp4",
+          speaking: "/avatars/avatar_speaking.mp4",
+        },
+      },
+      guardian: {
+        poster: "/avatars/guardian_poster.webp",
+        clips: {
+          idle: "/avatars/guardian_idle.mp4",
+          working: "/avatars/guardian_working.mp4",
+          speaking: "/avatars/guardian_speaking.mp4",
+        },
+      },
+      igorito: {
+        poster: "/avatars/igorito_poster.webp",
+        clips: {
+          idle: "/avatars/igorito_idle.mp4",
+          waking: "/avatars/igorito_waking.mp4",
+          working: "/avatars/igorito_working.mp4",
+          speaking: "/avatars/igorito_speaking.mp4",
+        },
+      },
+    };
+    let currentAvatarId = (() => {
+      try {
+        const s = localStorage.getItem("mykos_bla_avatar_id");
+        return (s && AVATAR_PRESETS[s]) ? s : "mykosito";
+      } catch (e) { return "mykosito"; }
+    })();
+    let currentState = "idle";
+    let avatar = null;
+
+    function mountAvatar(id) {
+      currentAvatarId = AVATAR_PRESETS[id] ? id : "mykosito";
+      if (avatar && typeof avatar.destroy === "function") {
+        try { avatar.destroy(); } catch (e) {}
+      }
+      avatarMount.innerHTML = "";
+      const preset = AVATAR_PRESETS[currentAvatarId];
+      avatar = MyKOSMuseAvatar.mount(avatarMount, {
+        mode: "talk",
+        shape: "rounded",
+        size: "100%",
+        poster: preset.poster,
+        clips: preset.clips,
+      });
+      avatar.setState(currentState);
+    }
+    mountAvatar(currentAvatarId);
 
     const channel = typeof BroadcastChannel !== "undefined"
       ? new BroadcastChannel("mykos_bla_avatar_sync")
       : null;
 
     function applyState(state, label) {
-      const st = ["idle", "listening", "thinking", "speaking"].includes(state) ? state : "idle";
+      const st = ["idle", "waking", "listening", "thinking", "speaking", "celebrating"].includes(state) ? state : "idle";
+      currentState = st;
       document.body.className = "state-" + st;
-      avatar.setState(st);
+      if (avatar) avatar.setState(st);
       if (label) {
         statusLabel.textContent = label;
       } else {
         statusLabel.textContent =
+          st === "waking" ? "DESPERTANDO" :
+          st === "celebrating" ? "¡HECHO!" :
           st === "speaking" ? "HABLANDO" :
           st === "listening" ? "OYENDO" :
           st === "thinking" ? "PENSANDO" : "ESCUCHANDO";
@@ -159,7 +216,9 @@
     if (channel) {
       channel.onmessage = (ev) => {
         const msg = ev.data || {};
-        if (msg.type === "state") {
+        if (msg.type === "avatar" && msg.avatarId && msg.avatarId !== currentAvatarId) {
+          mountAvatar(msg.avatarId);
+        } else if (msg.type === "state") {
           applyState(msg.state, msg.label);
         } else if (msg.type === "close-window") {
           window.close();
