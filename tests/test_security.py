@@ -694,7 +694,7 @@ class TestUIConsistency(unittest.TestCase):
         ph_src = (ROOT / "phonon_worker.py").read_text(encoding="utf-8")
         self.assertNotIn("25 voces", ph_src)
         voice_entries = re.findall(r'\{"id":\s*"[^"]+"', ph_src)
-        self.assertEqual(len(voice_entries), 27)
+        self.assertEqual(len(voice_entries), 28)
 
 
 class TestWebReadOnlySecurity(unittest.TestCase):

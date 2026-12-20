@@ -12,7 +12,7 @@ from pathlib import Path
 
 MANIFEST_XML = b"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.5.0.0" processorArchitecture="amd64" name="MyKOS.MyKOSBla" type="win32"/>
+  <assemblyIdentity version="3.0.0.0" processorArchitecture="amd64" name="MyKOS.MyKOSBla" type="win32"/>
   <description>MyKOS-Bla - Asistente de Voz 100% Local</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>

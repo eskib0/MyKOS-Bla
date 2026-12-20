@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 
-VERSION="$(python3 -c 'import json; print(json.load(open("'"$ROOT_DIR"'/version.json"))["version"])' 2>/dev/null || echo "2.5.0")"
+VERSION="$(python3 -c 'import json; print(json.load(open("'"$ROOT_DIR"'/version.json"))["version"])' 2>/dev/null || echo "3.0.0")"
 ARCH="amd64"
 PKG_NAME="mykos-bla_${VERSION}_${ARCH}"
 STAGE_DIR="$ROOT_DIR/packaging/staging/$PKG_NAME"
@@ -38,8 +38,9 @@ Recommends: libvulkan1, libnotify-bin
 Homepage: https://github.com/eskib0/MyKOS-Bla
 Description: MyKOS-Bla - Asistente de Voz 100% Local en Espanol
  Asistente de voz local, soberano y en tiempo real con llama.cpp,
- speech.cpp (Qwen3-ASR + Silero-VAD), Phonon-40M-ES (24 voces en CPU,
- 0 MB VRAM), avatar animado MyKOSito 2.0, terminal segura de 3 niveles
+ speech.cpp (Qwen3-ASR + Silero-VAD), Phonon-40M-ES (28 voces en CPU,
+ 0 MB VRAM, incluida voz Igor), tarjeta flotante estilo Muse con avatares
+ animados (Igorito, Guardian y MyKOSito 2.0), terminal segura de 3 niveles
  y boveda de memoria compatible con Obsidian.
 EOF
 

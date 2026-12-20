@@ -265,7 +265,7 @@ func main() {
 	if checkCmd.Run() != nil {
 		ensureConsole()
 		fmt.Println("============================================================")
-		fmt.Println("  MyKOS-Bla 2.5 · Configuracion Inicial 100% Local")
+		fmt.Println("  MyKOS-Bla 3.0 · Configuracion Inicial 100% Local")
 		fmt.Println("  Descargando motores C++ y modelos verificados por SHA-256...")
 		fmt.Println("============================================================")
 		bootArgs := append([]string{}, pyPreArgs...)

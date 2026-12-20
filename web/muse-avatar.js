@@ -198,7 +198,6 @@
     let celebratingVideo = null;
     let staticImg = null;
     let crossfadePauseTimer = null;
-    let speechPauseTimer = null;
 
     function emit(type, detail = {}) {
       opts.onEvent?.({ type, state: currentState, ...detail });
@@ -404,11 +403,6 @@
       const normalized = ["idle", "waking", "listening", "thinking", "speaking", "celebrating"].includes(nextState) ? nextState : "idle";
       if (normalized === currentState) return;
       currentState = normalized;
-      if (speechPauseTimer) {
-        clearTimeout(speechPauseTimer);
-        speechPauseTimer = null;
-      }
-      slot.removeAttribute("data-speech-pause");
       if (speakingVideo) {
         try { speakingVideo.playbackRate = 1.0; } catch (_) {}
       }
@@ -420,10 +414,6 @@
     function setSpeechEnergy(level = 0, isAudible = true) {
       if (reducedMotion || isSuspended || currentState !== "speaking" || !speakingVideo) return;
       if (isAudible) {
-        if (speechPauseTimer) {
-          clearTimeout(speechPauseTimer);
-          speechPauseTimer = null;
-        }
         safePlay(speakingVideo);
         const clamped = Math.max(0, Math.min(1, Number(level) || 0));
         try {
@@ -516,10 +506,6 @@
         if (crossfadePauseTimer) {
           clearTimeout(crossfadePauseTimer);
           crossfadePauseTimer = null;
-        }
-        if (speechPauseTimer) {
-          clearTimeout(speechPauseTimer);
-          speechPauseTimer = null;
         }
         safePause(idleVideo);
         safePause(wakingVideo);

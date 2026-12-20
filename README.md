@@ -1,6 +1,6 @@
-# MyKOS-Bla 2.5
+# MyKOS-Bla 3.0
 
-> 🌐 **Web oficial:** **[eskib0.github.io/MyKOS-Bla](https://eskib0.github.io/MyKOS-Bla/)** · 📦 **Descargas 1-clic:** **[Release v2.5.0 (Linux `.deb` / Windows `.exe`)](https://github.com/eskib0/MyKOS-Bla/releases/tag/v2.5.0)**
+> 🌐 **Web oficial:** **[eskib0.github.io/MyKOS-Bla](https://eskib0.github.io/MyKOS-Bla/)** · 📦 **Descargas 1-clic:** **[Release v3.0.0 (Linux `.deb` / Windows `.exe`)](https://github.com/eskib0/MyKOS-Bla/releases/tag/v3.0.0)**
 
 Asistente de voz **local, soberano y en tiempo real** para **Linux y Windows 10/11** (diseñado para correr holgado en **4,5–5,6 GB de VRAM** en una gráfica doméstica de 8 GB), sin suscripciones ni telemetría.
 
@@ -10,15 +10,15 @@ Parte del ecosistema abierto **[MyKOS](https://github.com/eskib0/MyKOS)** — *�
 
 ---
 
-## Qué incluye MyKOS-Bla 2.5
+## Qué incluye MyKOS-Bla 3.0
 
 | Módulo | Motor / Tecnología | Detalle real |
 | :--- | :--- | :--- |
 | **Oído (ASR)** | `speech.cpp` (`Qwen3-ASR-0.6B` + `Silero-VAD`, Vulkan/CPU) | Transcripción local ultrarrápida (~`58–240 ms`) en español y modo `🎧 Manos Libres` |
-| **Boca (TTS)** | `Phonon-40M-ES` (CPU · **0 MB VRAM**) | **24 voces en español** (España + neutro/México) con selector y prueba en vivo |
+| **Boca (TTS)** | `Phonon-40M-ES` (CPU · **0 MB VRAM**) | **28 voces en español** (incluida la voz barítono `Igor`, España, neutro/México y efectos DSP) con prueba en vivo |
 | **Cerebro (LLM)** | `llama.cpp` (`Qwen3-4B` por defecto, `Qwen 4 35B-A3B` o cualquier GGUF) | Descarga verificada por **SHA-256** en clon limpio; auto-detecta `Qwen 4 35B-A3B` si ya lo tienes en local |
-| **Avatar y Orbe** | **MyKOSito 2.0** (`0 MB VRAM`) + `MyKOSCallVisual` (72 barras) | Avatar de vídeo H.264 reactivo (escucha / piensa / habla), orbe de espectro real y ventana flotante independiente |
-| **Interfaz v2.5** | Viewport fijo `100vh` + 2 paneles laterales retráctiles | Escenario central limpio con chat amplio; controles/voces a la izquierda (`🎛️`) y telemetría/terminal a la derecha (`📊`) |
+| **Ventana Muse y Avatares** | **Igorito (4 estados)**, **Guardián** y **MyKOSito 2.0** (`0 MB VRAM`) | Tarjeta flotante 7:12 redimensionable estilo Muse con *crossfade* de 500 ms, sincronía vocal RMS sin saltos de pose y orbe de espectro |
+| **Interfaz v3.0** | Viewport fijo `100vh` + metadatos de chat + 2 paneles retráctiles | Mensajes con fecha, hora y modelo activo; controles/voces a la izquierda (`🎛️`) y telemetría/terminal a la derecha (`📊`) |
 | **Web Solo Lectura / Offline** | Bing News RSS + Google News + Wikipedia + DDG (o Brave opcional) | Escudo anti-SSRF con fijación de IP en socket, IDs cortos de lectura y botón **`🌐 Web: ON / 🔒 100% Offline`** |
 | **Mini-cerebro Obsidian** | `data/memoria/` (Markdown plano) | Recuerda preferencias (`perfil.md`) y conversaciones (`diario/YYYY-MM-DD.md`), accesible desde **`🧠 Bóveda Obsidian`** |
 | **Manos (Terminal 3 niveles)** | Clasificador nativo Linux y Windows (Verde / Ámbar / Rojo) | Solo lectura acotada en Verde, acciones sensibles con botón 1-clic en Ámbar, comandos destructivos bloqueados en Rojo |
@@ -30,14 +30,14 @@ Parte del ecosistema abierto **[MyKOS](https://github.com/eskib0/MyKOS)** — *�
 
 Descarga el instalador de tu sistema desde **[GitHub Releases](https://github.com/eskib0/MyKOS-Bla/releases)**:
 
-### Windows 10 / 11 (`MyKOS-Bla-Setup-2.5.0.exe`)
-1. Ejecuta **`MyKOS-Bla-Setup-2.5.0.exe`** (no requiere permisos de administrador; instala en `%LOCALAPPDATA%\Programs\MyKOS-Bla`).
+### Windows 10 / 11 (`MyKOS-Bla-Setup-3.0.0.exe`)
+1. Ejecuta **`MyKOS-Bla-Setup-3.0.0.exe`** (no requiere permisos de administrador; instala en `%LOCALAPPDATA%\Programs\MyKOS-Bla`).
 2. Crea accesos directos con icono oficial en el **Escritorio** y **Menú Inicio** (*MyKOS-Bla*, *Apagar y liberar GPU*, *Bóveda Obsidian* y *Desinstalar*).
 3. Si tu PC no tiene Python 3.10+, el lanzador nativo `MyKOS-Bla.exe` descarga y verifica por **SHA-256** Python 3.12 portable oficial automáticamente, y en el primer arranque descarga los motores C++ y el modelo local mostrando el progreso en pantalla.
 
-### Linux Debian / Ubuntu / Mint (`mykos-bla_2.5.0_amd64.deb`)
+### Linux Debian / Ubuntu / Mint (`mykos-bla_3.0.0_amd64.deb`)
 ```bash
-sudo apt install ./mykos-bla_2.5.0_amd64.deb
+sudo apt install ./mykos-bla_3.0.0_amd64.deb
 mykos-bla
 ```
 También aparecerá **MyKOS-Bla** en tu menú de aplicaciones. El código queda en `/opt/mykos-bla` y tus modelos, notas y bóveda Obsidian se guardan aislados en `~/.local/share/mykos-bla` (con permisos `0700`).

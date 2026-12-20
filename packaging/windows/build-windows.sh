@@ -17,7 +17,7 @@ if [[ ! -x "$GO_BIN" ]]; then
     exit 1
 fi
 
-VERSION="$(python3 -c 'import json; print(json.load(open("'"$ROOT_DIR"'/version.json"))["version"])' 2>/dev/null || echo "2.5.0")"
+VERSION="$(python3 -c 'import json; print(json.load(open("'"$ROOT_DIR"'/version.json"))["version"])' 2>/dev/null || echo "3.0.0")"
 SETUP_NAME="MyKOS-Bla-Setup-${VERSION}.exe"
 
 echo "============================================================"

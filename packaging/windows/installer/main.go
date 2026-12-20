@@ -21,7 +21,7 @@ var payloadZip []byte
 
 const (
 	appName            = "MyKOS-Bla"
-	appVersion         = "2.5.0"
+	appVersion         = "3.0.0"
 	appPublisher       = "Ruben (eskib0)"
 	appURL             = "https://github.com/eskib0/MyKOS-Bla"
 	uninstallRegKey    = `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MyKOS-Bla`

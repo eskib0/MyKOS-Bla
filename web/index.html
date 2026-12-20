@@ -667,7 +667,7 @@
             <button id="btnFloatAvatar" title="Muestra el avatar en tarjeta flotante arrastrable estilo Muse sobre el chat">✨ Tarjeta Flotante Muse</button>
             <button id="btnAvatarWindow" title="Abre el avatar en una ventana nativa independiente (detiene el orbe mientras esté abierta)">🪟 Ventana Avatar</button>
             <div class="voice-row">
-              <select id="voiceSelect" title="Voz TTS en español (24 voces nativas Phonon-40M-ES)">
+              <select id="voiceSelect" title="Voz TTS en español (Phonon-40M-ES · 0 MB VRAM)">
                 <option value="Iker" selected>Iker · España (M · cercano)</option>
               </select>
               <button id="btnTestVoice" title="Escuchar una muestra rápida de la voz seleccionada">🔊</button>
@@ -1433,31 +1433,13 @@ function populateVoices(voices) {
   }
 }
 
-let celebrateTimer = null;
-function triggerCelebration(durationMs = 3500) {
-  if (isBusy) return;
-  if (celebrateTimer) clearTimeout(celebrateTimer);
-  setOrbState("celebrating", "¡HECHO!", "¡Tarea completada!");
-  celebrateTimer = setTimeout(() => {
-    celebrateTimer = null;
-    if (!isBusy && lastAvatarState === "celebrating") {
-      setOrbState("", handsFree ? "ESCUCHA" : "HABLAR", handsFree ? "Manos libres activo: háblame cuando quieras" : "Pulsa el orbe para hablar");
-    }
-  }, durationMs);
-}
-
 function setOrbState(cls, label, msg) {
-  if (cls !== "celebrating" && celebrateTimer) {
-    clearTimeout(celebrateTimer);
-    celebrateTimer = null;
-  }
   orb.className = "orb" + (cls ? " " + cls : "");
   orbWrap.className = "orb-wrap" + (cls ? " " + cls : "") + (avatarDetached ? " detached" : "");
   orbMode = cls === "listening" ? "hearing" : (cls === "thinking" ? "thinking" : (cls === "speaking" ? "speaking" : "listening"));
   const avatarState = cls === "listening" ? "listening"
     : (cls === "thinking" ? "thinking"
-    : (cls === "speaking" ? "speaking"
-    : (cls === "celebrating" ? "celebrating" : "idle")));
+    : (cls === "speaking" ? "speaking" : "idle"));
   lastAvatarState = avatarState;
   lastAvatarLabel = label;
   if (orbAvatar) {
